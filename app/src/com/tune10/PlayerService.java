@@ -101,14 +101,23 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
         }
     };
 
-    /** While playing, watches for the moment to start fading into the next track. */
-    private final Runnable crossfadeWatch = new Runnable() {
+    private static final long SLEEP_FADE_MS = 8000;
+
+    /** While playing: crossfade start, play counting and the sleep timer. */
+    private final Runnable playTick = new Runnable() {
         @Override
         public void run() {
             maybeStartCrossfade();
+            countPlay();
+            checkSleep();
             if (playWhenReady) handler.postDelayed(this, 200);
         }
     };
+
+    private boolean countedThisTrack;
+    /** Uptime at which the sleep timer pauses playback; 0 when off. */
+    private long sleepAt;
+    private boolean sleepAfterTrack;
 
     private final Runnable periodicSave = new Runnable() {
         @Override
@@ -386,6 +395,7 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
 
     void play() {
         if (current() == null || !requestFocus()) return;
+        if (sleepAt > 0 && sleepRemaining() == 0) sleepAt = 0; // expired while paused
         playWhenReady = true;
         if (prepared) {
             backend.setVolume(1f);
@@ -434,6 +444,16 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
 
     private void advance(boolean byUser) {
         if (order.isEmpty()) return;
+        if (!byUser && sleepAfterTrack) {
+            // "Stop after this song": line up the next one, paused.
+            sleepAfterTrack = false;
+            int next = autoNextPosition();
+            if (next >= 0) pos = next;
+            pendingSeek = -1;
+            audio.abandonAudioFocus(this);
+            load(false);
+            return;
+        }
         if (!byUser && repeat == REPEAT_ONE) {
             pendingSeek = -1;
             load(true);
@@ -465,8 +485,49 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
         return repeat == REPEAT_ALL ? 0 : -1;
     }
 
+    /** A play counts once the track has been heard for 30 s or half its length. */
+    private void countPlay() {
+        if (countedThisTrack || !prepared || !playWhenReady) return;
+        long dur = duration();
+        long need = dur > 0 ? Math.min(30000, dur / 2) : 30000;
+        if (backend.position() < need) return;
+        countedThisTrack = true;
+        Track t = current();
+        if (t != null) UserData.get(this).recordPlay(t.path);
+    }
+
+    /** minutes > 0 sets a timer, 0 turns it off, -1 stops at the end of the current track. */
+    void setSleepTimer(int minutes) {
+        sleepAt = minutes > 0 ? android.os.SystemClock.uptimeMillis() + minutes * 60_000L : 0;
+        sleepAfterTrack = minutes < 0;
+        if (prepared && fadingOut == null) backend.setVolume(1f);
+        changed();
+    }
+
+    /** Milliseconds until the sleep timer pauses playback, or 0 when it is off. */
+    long sleepRemaining() {
+        return sleepAt > 0 ? Math.max(0, sleepAt - android.os.SystemClock.uptimeMillis()) : 0;
+    }
+
+    boolean sleepsAfterTrack() {
+        return sleepAfterTrack;
+    }
+
+    /** Fades out over the last seconds, then pauses. */
+    private void checkSleep() {
+        if (sleepAt == 0 || !playWhenReady) return;
+        long left = sleepAt - android.os.SystemClock.uptimeMillis();
+        if (left > SLEEP_FADE_MS) return;
+        if (left <= 0) {
+            sleepAt = 0;
+            pause();
+            return;
+        }
+        if (prepared && fadingOut == null) backend.setVolume(left / (float) SLEEP_FADE_MS);
+    }
+
     private void maybeStartCrossfade() {
-        if (!playWhenReady || !prepared || fadingOut != null) return;
+        if (!playWhenReady || !prepared || fadingOut != null || sleepAfterTrack) return;
         long ms = Settings.crossfadeMs(this);
         if (ms <= 0) return;
         long dur = backend.duration();
@@ -519,6 +580,7 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
 
     /** Tries the equalizing backend first; if it cannot open the file, the system player takes over. */
     private void openBackend(Track t, boolean dsp) {
+        countedThisTrack = false;
         Callbacks cb = new Callbacks(t);
         backend = dsp ? new DspBackend(t.path, fx(), cb) : new MediaPlayerBackend(t.path, cb);
         cb.owner = backend;
@@ -632,10 +694,10 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
         setNoisyReceiver(playWhenReady);
         updateNotification();
         handler.removeCallbacks(periodicSave);
-        handler.removeCallbacks(crossfadeWatch);
+        handler.removeCallbacks(playTick);
         if (playWhenReady) {
             handler.postDelayed(periodicSave, 5000);
-            handler.postDelayed(crossfadeWatch, 200);
+            handler.postDelayed(playTick, 200);
         } else {
             saveState();
         }

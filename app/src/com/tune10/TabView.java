@@ -12,10 +12,14 @@ final class TabView extends TextView {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private boolean current;
+    /** Draws this glyph instead of the label when >= 0 (the label becomes the accessible name). */
+    private final int glyph;
 
-    TabView(Context c, String label) {
+    TabView(Context c, String label, int glyph) {
         super(c);
-        setText(label);
+        this.glyph = glyph;
+        if (glyph >= 0) setContentDescription(label);
+        else setText(label);
         setGravity(Gravity.CENTER);
         setTextSize(14);
         setSingleLine(true);
@@ -45,6 +49,9 @@ final class TabView extends TextView {
             c.drawRoundRect(rect, Ui.dpf(16), Ui.dpf(16), paint);
         }
         super.onDraw(c);
+        if (glyph >= 0) {
+            Glyphs.draw(c, glyph, getWidth() / 2f, getHeight() / 2f, Ui.dpf(22), current ? Ui.text : Ui.text3);
+        }
         if (current) {
             float w = Math.min(getWidth() * 0.4f, Ui.dpf(24));
             float cx = getWidth() / 2f;

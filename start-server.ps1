@@ -2,6 +2,7 @@
 # The phone gives the laptop a new 169.254.x.x address on each connection, so this looks it up every time.
 # Usage: powershell -ExecutionPolicy Bypass -File start-server.ps1
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 
 $adapter = Get-NetAdapter | Where-Object { $_.InterfaceDescription -match 'BlackBerry' -and $_.Status -eq 'Up' } |
     Select-Object -First 1

@@ -18,6 +18,8 @@ final class Settings {
     boolean lyrics;
     /** Index into CROSSFADE_SECONDS. */
     int crossfade;
+    /** Experimental: a large now-playing card while BB10 shows the app minimised as an Active Frame. */
+    boolean activeFrame;
 
     static final int[] CROSSFADE_SECONDS = {0, 3, 6, 10};
 
@@ -37,6 +39,7 @@ final class Settings {
         s.density = clamp(p.getInt("density", s.density), 0, 2);
         s.lyrics = p.getBoolean("lyrics", false);
         s.crossfade = clamp(p.getInt("crossfade", 0), 0, CROSSFADE_SECONDS.length - 1);
+        s.activeFrame = p.getBoolean("activeFrame", false);
         return s;
     }
 
@@ -49,6 +52,7 @@ final class Settings {
                 .putInt("density", density)
                 .putBoolean("lyrics", lyrics)
                 .putInt("crossfade", crossfade)
+                .putBoolean("activeFrame", activeFrame)
                 .apply();
     }
 

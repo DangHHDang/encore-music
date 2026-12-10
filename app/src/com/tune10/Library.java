@@ -88,9 +88,12 @@ final class Library {
 
     // Worker thread state.
     private HashMap<String, Track> known = new HashMap<>();
+    private Map<String, String[]> overrides = new HashMap<>();
+    private final Context app;
     private final Collator workerCollator = Collator.getInstance(new Locale("vi", "VN"));
 
     private Library(Context app) {
+        this.app = app;
         HandlerThread t = new HandlerThread("library", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         t.start();
         worker = new Handler(t.getLooper());
@@ -113,10 +116,30 @@ final class Library {
         started = true;
         scanning = true;
         worker.post(() -> {
+            overrides = UserData.get(app).overrides();
             known = db.loadAll();
             publish(known.values(), true);
             doScan();
         });
+    }
+
+    /** Re-reads the user's edited song details and shows them without rescanning. */
+    void reloadOverrides() {
+        worker.post(() -> {
+            overrides = UserData.get(app).overrides();
+            publish(known.values(), false);
+        });
+    }
+
+    Track byPath(String path) {
+        return byPath.get(path);
+    }
+
+    /** Most recently added or changed files first. */
+    List<Track> recentlyAdded(int limit) {
+        ArrayList<Track> list = new ArrayList<>(tracks);
+        Collections.sort(list, (a, b) -> a.mtime > b.mtime ? -1 : a.mtime < b.mtime ? 1 : 0);
+        return list.subList(0, Math.min(limit, list.size()));
     }
 
     void rescan() {
@@ -491,7 +514,11 @@ final class Library {
     }
 
     private void publish(Collection<Track> all, boolean markLoaded) {
-        final ArrayList<Track> list = new ArrayList<>(all);
+        final ArrayList<Track> list = new ArrayList<>(all.size());
+        for (Track t : all) {
+            String[] o = overrides.get(t.path);
+            list.add(o == null ? t : t.withOverride(o));
+        }
         final HashMap<Track, CollationKey> keys = new HashMap<>();
         for (Track t : list) keys.put(t, workerCollator.getCollationKey(t.title == null ? "" : t.title));
         Collections.sort(list, (a, b) -> keys.get(a).compareTo(keys.get(b)));

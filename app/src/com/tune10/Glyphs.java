@@ -9,8 +9,9 @@ import android.graphics.RectF;
 final class Glyphs {
     static final int PLAY = 0, PAUSE = 1, NEXT = 2, PREV = 3, SHUFFLE = 4, REPEAT = 5, REPEAT_ONE = 6,
             SEARCH = 7, BACK = 8, CLOSE = 9, CHEVRON_DOWN = 10, QUEUE = 11, FOLDER = 12, NOTE = 13,
-            PERSON = 14, REFRESH = 15, ALBUM = 16, EQ = 17, LYRICS = 18, SETTINGS = 19;
-    private static final int COUNT = 20;
+            PERSON = 14, REFRESH = 15, ALBUM = 16, EQ = 17, LYRICS = 18, SETTINGS = 19, HOME = 20, TIMER = 21,
+            DOWNLOAD = 22, PLUS = 23, PLAYLIST = 24, TRASH = 25, EDIT = 26;
+    private static final int COUNT = 27;
 
     private static final Path[] FILL = new Path[COUNT];
     private static final Path[] STROKE = new Path[COUNT];
@@ -145,6 +146,50 @@ final class Glyphs {
         p.close();
         p.addCircle(12, 12, 3, Path.Direction.CW);
         STROKE[SETTINGS] = p;
+
+        p = new Path();
+        p.moveTo(3.5f, 11.5f); p.lineTo(12, 4); p.lineTo(20.5f, 11.5f);
+        p.moveTo(6, 9.5f); p.lineTo(6, 20); p.lineTo(10, 20); p.lineTo(10, 14.5f); p.lineTo(14, 14.5f);
+        p.lineTo(14, 20); p.lineTo(18, 20); p.lineTo(18, 9.5f);
+        STROKE[HOME] = p;
+
+        // Clock face with hands.
+        p = new Path();
+        p.addCircle(12, 13, 8, Path.Direction.CW);
+        p.moveTo(12, 8.5f); p.lineTo(12, 13); p.lineTo(15.2f, 15);
+        p.moveTo(10, 2.8f); p.lineTo(14, 2.8f);
+        STROKE[TIMER] = p;
+
+        p = new Path();
+        p.moveTo(12, 3.5f); p.lineTo(12, 15);
+        p.moveTo(7, 10); p.lineTo(12, 15); p.lineTo(17, 10);
+        p.moveTo(4.5f, 16.5f); p.lineTo(4.5f, 20); p.lineTo(19.5f, 20); p.lineTo(19.5f, 16.5f);
+        STROKE[DOWNLOAD] = p;
+
+        p = new Path();
+        p.moveTo(12, 5); p.lineTo(12, 19); p.moveTo(5, 12); p.lineTo(19, 12);
+        STROKE[PLUS] = p;
+
+        p = new Path();
+        p.moveTo(4, 6); p.lineTo(15, 6); p.moveTo(4, 11); p.lineTo(15, 11); p.moveTo(4, 16); p.lineTo(10, 16);
+        STROKE[PLAYLIST] = p;
+        p = new Path();
+        p.addCircle(15.5f, 18, 2.5f, Path.Direction.CW);
+        p.addRect(17, 9, 18.6f, 18, Path.Direction.CW);
+        p.moveTo(18.6f, 9); p.lineTo(21.5f, 10.2f); p.lineTo(21.5f, 12.4f); p.lineTo(18.6f, 11.4f); p.close();
+        FILL[PLAYLIST] = p;
+
+        p = new Path();
+        p.moveTo(4, 6.5f); p.lineTo(20, 6.5f);
+        p.moveTo(9, 6.5f); p.lineTo(9, 4); p.lineTo(15, 4); p.lineTo(15, 6.5f);
+        p.moveTo(6, 6.5f); p.lineTo(7, 20); p.lineTo(17, 20); p.lineTo(18, 6.5f);
+        p.moveTo(10, 10); p.lineTo(10, 16.5f); p.moveTo(14, 10); p.lineTo(14, 16.5f);
+        STROKE[TRASH] = p;
+
+        p = new Path();
+        p.moveTo(4, 20); p.lineTo(4.8f, 16); p.lineTo(16, 4.8f); p.lineTo(19.2f, 8); p.lineTo(8, 19.2f); p.close();
+        p.moveTo(13.5f, 7.3f); p.lineTo(16.7f, 10.5f);
+        STROKE[EDIT] = p;
     }
 
     private Glyphs() {}

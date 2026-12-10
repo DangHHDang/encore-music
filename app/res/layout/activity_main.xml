@@ -587,6 +587,69 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Active Frame card: shown while BB10 displays the app minimised (experimental setting). -->
+    <FrameLayout
+        android:id="@+id/frameView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:tag="bg"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/frameBg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop" />
+
+        <View
+            android:id="@+id/frameScrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <com.tune10.SquareImageView
+                android:id="@+id/frameArt"
+                android:layout_width="wrap_content"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/frameTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="2"
+                android:tag="t1"
+                android:textSize="26sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/frameArtist"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:singleLine="true"
+                android:textSize="19sp" />
+
+            <com.tune10.ProgressLine
+                android:id="@+id/frameProgress"
+                android:layout_width="match_parent"
+                android:layout_height="5dp"
+                android:layout_marginTop="14dp" />
+        </LinearLayout>
+    </FrameLayout>
+
     <!-- Settings -->
     <LinearLayout
         android:id="@+id/settingsPanel"

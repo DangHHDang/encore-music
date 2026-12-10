@@ -61,6 +61,21 @@ final class Track {
         updateSearchKey();
     }
 
+    /** A copy showing the user's edits ({title, artist, album}; null keeps the tag value). */
+    Track withOverride(String[] o) {
+        Track t = new Track(path);
+        t.title = o[0] != null ? o[0] : title;
+        t.artist = o[1] != null ? o[1] : artist;
+        t.album = o[2] != null ? o[2] : album;
+        t.trackNo = trackNo;
+        t.duration = duration;
+        t.mtime = mtime;
+        t.size = size;
+        t.hasMeta = hasMeta;
+        t.updateSearchKey();
+        return t;
+    }
+
     void updateSearchKey() {
         searchKey = fold(title) + " " + fold(artist) + " " + fold(album);
     }

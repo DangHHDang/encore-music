@@ -41,19 +41,25 @@ import java.util.List;
 public final class MainActivity extends Activity implements Library.Listener, PlayerService.Listener {
     static final String EXTRA_NOW_PLAYING = "com.tune10.NOW_PLAYING";
 
-    private static final int TAB_SONGS = 0, TAB_ALBUMS = 1, TAB_ARTISTS = 2, TAB_FOLDERS = 3;
-    private static final String[] TAB_NAMES = {"Bài hát", "Album", "Nghệ sĩ", "Thư mục"};
-    private static final int ACT_SHUFFLE_ALL = 1, ACT_RESCAN = 2;
+    private static final int TAB_HOME = 0, TAB_SONGS = 1, TAB_ALBUMS = 2, TAB_ARTISTS = 3, TAB_FOLDERS = 4;
+    private static final String[] TAB_NAMES = {"Trang chủ", "Bài hát", "Album", "Nghệ sĩ", "Thư mục"};
+    private static final int ACT_SHUFFLE_ALL = 1, ACT_RESCAN = 2, ACT_SYNC = 3, ACT_SLEEP = 4, ACT_NEW_PLAYLIST = 5,
+            ACT_SAVE_QUEUE = 6;
     private static final long SEEK_STEP_MS = 10_000;
+    private static final int HOME_SECTION_SIZE = 8;
 
     static final class Row {
-        static final int HEADER = 0, TRACK = 1, GROUP = 2, ACTION = 3;
+        static final int HEADER = 0, TRACK = 1, GROUP = 2, ACTION = 3, PLAYLIST = 4;
         int type;
         String title, sub, right;
         Track track;
         Library.Group group;
         List<Track> context;
+        /** Position in context (what plays when tapped). */
         int index;
+        /** Position in the stored playlist, which can differ from index when files are missing. */
+        int listIndex = -1;
+        long playlistId = -1;
         int glyph;
         int action;
     }
@@ -63,11 +69,18 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         List<Row> rows = new ArrayList<>();
         List<Track> tracks = Collections.emptyList();
         boolean isQueue;
+        long playlistId = -1;
+        /** Shown instead of the generic empty state when this page has no rows. */
+        String emptyText;
         int firstPos, top;
     }
 
     private interface Choice {
         void pick(int index);
+    }
+
+    private interface TextChoice {
+        void picked(String text);
     }
 
     private final Handler ui = new Handler();
@@ -76,7 +89,15 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private ArtCache art;
     private PlayerService svc;
     private boolean bound, npOpen, searchMode, pendingOpenNp, manualRescan;
-    private int tab = TAB_SONGS;
+    private int tab = TAB_HOME;
+    /** Open dialogs; while any is up, losing window focus is not the app being minimised. */
+    private int dialogsOpen;
+    private LaptopSync sync;
+    private String lastSleepStatus = "";
+    private View frameView;
+    private ImageView frameArt, frameBg;
+    private TextView frameTitle, frameArtist;
+    private ProgressLine frameProgress;
     private Page root;
     private final ArrayList<Page> stack = new ArrayList<>();
     private String currentPath;
@@ -167,7 +188,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         applyLyricsVisibility();
         lib.addListener(this);
         lib.start();
-        selectTab(TAB_SONGS);
+        selectTab(TAB_HOME);
         bound = bindService(new Intent(this, PlayerService.class), connection, BIND_AUTO_CREATE);
         pendingOpenNp = getIntent().getBooleanExtra(EXTRA_NOW_PLAYING, false);
         list.requestFocus();
@@ -251,12 +272,22 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         tabViews = new TabView[TAB_NAMES.length];
         for (int i = 0; i < TAB_NAMES.length; i++) {
             final int index = i;
-            TabView tv = new TabView(this, TAB_NAMES[i]);
-            tv.setTag(R.id.no_text_scale, Boolean.TRUE); // four tabs must fit the square screen at any text size
+            boolean home = i == TAB_HOME;
+            TabView tv = new TabView(this, TAB_NAMES[i], home ? Glyphs.HOME : -1);
+            tv.setTag(R.id.no_text_scale, Boolean.TRUE); // the tabs must fit the square screen at any text size
             tv.setOnClickListener(v -> selectTab(index));
-            tabs.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            // Home is an icon, so the four text tabs keep their width.
+            tabs.addView(tv, home ? new LinearLayout.LayoutParams(Ui.dp(40), ViewGroup.LayoutParams.MATCH_PARENT)
+                    : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
             tabViews[i] = tv;
         }
+
+        frameView = findViewById(R.id.frameView);
+        frameArt = (ImageView) findViewById(R.id.frameArt);
+        frameBg = (ImageView) findViewById(R.id.frameBg);
+        frameTitle = (TextView) findViewById(R.id.frameTitle);
+        frameArtist = (TextView) findViewById(R.id.frameArtist);
+        frameProgress = (ProgressLine) findViewById(R.id.frameProgress);
 
         icon(R.id.btnSearch, Glyphs.SEARCH, "Tìm kiếm").scale(0.55f).setOnClickListener(v -> startSearch(""));
         icon(R.id.btnSettings, Glyphs.SETTINGS, "Cài đặt").scale(0.55f).setOnClickListener(v -> openSettings());
@@ -479,6 +510,9 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private Page buildRoot() {
         Page p = new Page();
         switch (tab) {
+            case TAB_HOME:
+                buildHome(p);
+                break;
             case TAB_SONGS: {
                 List<Track> all = lib.tracks();
                 p.tracks = all;
@@ -506,6 +540,103 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         return p;
     }
 
+    private void buildHome(Page p) {
+        List<Track> all = lib.tracks();
+        if (!all.isEmpty()) {
+            p.rows.add(action(ACT_SHUFFLE_ALL, Glyphs.SHUFFLE, "Phát ngẫu nhiên", Ui.count(all.size(), "bài hát")));
+        }
+        p.rows.add(action(ACT_SYNC, Glyphs.DOWNLOAD, "Nhận nhạc từ laptop", "Chép nhạc qua cáp USB"));
+        lastSleepStatus = sleepStatus();
+        p.rows.add(action(ACT_SLEEP, Glyphs.TIMER, "Hẹn giờ tắt nhạc", lastSleepStatus));
+
+        UserData data = UserData.get(this);
+        p.rows.add(header("PLAYLIST"));
+        for (UserData.Playlist pl : data.playlists()) p.rows.add(playlistRow(pl));
+        p.rows.add(action(ACT_NEW_PLAYLIST, Glyphs.PLUS, "Tạo playlist mới", "Bấm giữ một bài hát để thêm vào playlist"));
+
+        List<Track> recent = resolvePaths(data.recent(HOME_SECTION_SIZE));
+        if (!recent.isEmpty()) {
+            p.rows.add(header("NGHE GẦN ĐÂY"));
+            for (int i = 0; i < recent.size(); i++) p.rows.add(trackRow(recent.get(i), recent, i, recent.get(i).subtitle()));
+        }
+        java.util.Map<String, Integer> counts = data.mostPlayed(HOME_SECTION_SIZE);
+        List<Track> most = resolvePaths(new ArrayList<>(counts.keySet()));
+        if (!most.isEmpty()) {
+            p.rows.add(header("NGHE NHIỀU NHẤT"));
+            for (int i = 0; i < most.size(); i++) {
+                Track t = most.get(i);
+                p.rows.add(trackRow(t, most, i, counts.get(t.path) + " lần nghe · " + t.artistOrUnknown()));
+            }
+        }
+        List<Track> added = lib.recentlyAdded(HOME_SECTION_SIZE);
+        if (!added.isEmpty()) {
+            p.rows.add(header("MỚI THÊM"));
+            for (int i = 0; i < added.size(); i++) p.rows.add(trackRow(added.get(i), added, i, added.get(i).subtitle()));
+        }
+    }
+
+    /** Library tracks for stored paths, skipping files that are gone. */
+    private List<Track> resolvePaths(List<String> paths) {
+        ArrayList<Track> out = new ArrayList<>();
+        for (String path : paths) {
+            Track t = lib.byPath(path);
+            if (t != null) out.add(t);
+        }
+        return out;
+    }
+
+    private String sleepStatus() {
+        if (svc == null) return "Tắt";
+        if (svc.sleepsAfterTrack()) return "Dừng khi hết bài đang phát";
+        long left = svc.sleepRemaining();
+        if (left <= 0) return "Tắt";
+        return "Tắt nhạc sau " + ((left + 59_999) / 60_000) + " phút";
+    }
+
+    private Page playlistPage(long id) {
+        UserData data = UserData.get(this);
+        Page p = new Page();
+        p.playlistId = id;
+        p.title = data.playlistName(id);
+        List<String> paths = data.playlistPaths(id);
+        ArrayList<Track> tracks = new ArrayList<>();
+        ArrayList<Integer> positions = new ArrayList<>();
+        for (int i = 0; i < paths.size(); i++) {
+            Track t = lib.byPath(paths.get(i));
+            if (t == null) continue;
+            tracks.add(t);
+            positions.add(i);
+        }
+        p.tracks = tracks;
+        p.sub = Ui.count(tracks.size(), "bài");
+        for (int i = 0; i < tracks.size(); i++) {
+            Row r = trackRow(tracks.get(i), tracks, i, tracks.get(i).artistOrUnknown());
+            r.listIndex = positions.get(i);
+            p.rows.add(r);
+        }
+        p.emptyText = "Playlist trống.\nBấm giữ một bài hát rồi chọn “Thêm vào playlist”.";
+        return p;
+    }
+
+    /** Rebuilds the page on top of the stack (playlist or queue) after its contents changed. */
+    private void refreshCurrentPage() {
+        if (searchMode) return;
+        if (stack.isEmpty()) {
+            refreshRoot();
+            return;
+        }
+        Page old = currentPage();
+        Page fresh;
+        if (old.playlistId >= 0) fresh = playlistPage(old.playlistId);
+        else if (old.isQueue) fresh = queuePage();
+        else return;
+        saveScroll();
+        fresh.firstPos = old.firstPos;
+        fresh.top = old.top;
+        stack.set(stack.size() - 1, fresh);
+        showPage(fresh);
+    }
+
     private Page groupPage(Library.Group g) {
         Page p = new Page();
         p.title = g.title;
@@ -530,6 +661,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         List<Track> order = svc.playOrder();
         p.sub = Ui.count(order.size(), "bài") + (svc.isShuffle() ? " · đang trộn" : "");
         int cur = svc.queuePosition();
+        p.rows.add(action(ACT_SAVE_QUEUE, Glyphs.PLAYLIST, "Lưu hàng chờ thành playlist", null));
         for (int i = 0; i < order.size(); i++) {
             if (i == cur) p.rows.add(header("ĐANG PHÁT"));
             if (i == cur + 1) p.rows.add(header("TIẾP THEO"));
@@ -550,7 +682,9 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private void popPage() {
         if (stack.isEmpty()) return;
         stack.remove(stack.size() - 1);
-        showPage(currentPage());
+        // Home shows history and playlists, which may have changed while a page was open.
+        if (stack.isEmpty() && tab == TAB_HOME) refreshRoot();
+        else showPage(currentPage());
         list.requestFocus();
     }
 
@@ -636,6 +770,15 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         return r;
     }
 
+    private static Row playlistRow(UserData.Playlist pl) {
+        Row r = new Row();
+        r.type = Row.PLAYLIST;
+        r.playlistId = pl.id;
+        r.title = pl.name;
+        r.sub = Ui.count(pl.count, "bài");
+        return r;
+    }
+
     private static Row groupRow(Library.Group g) {
         Row r = new Row();
         r.type = Row.GROUP;
@@ -657,17 +800,53 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 if (searchMode) closeSearchBar();
                 pushPage(groupPage(r.group));
                 break;
+            case Row.PLAYLIST:
+                if (searchMode) closeSearchBar();
+                pushPage(playlistPage(r.playlistId));
+                break;
             case Row.ACTION:
-                if (r.action == ACT_SHUFFLE_ALL && svc != null) svc.playList(lib.tracks(), -1, true);
-                else if (r.action == ACT_RESCAN) rescan();
+                onAction(r.action);
+                break;
+        }
+    }
+
+    private void onAction(int action) {
+        switch (action) {
+            case ACT_SHUFFLE_ALL:
+                if (svc != null) svc.playList(lib.tracks(), -1, true);
+                break;
+            case ACT_RESCAN:
+                rescan();
+                break;
+            case ACT_SYNC:
+                startSync(null);
+                break;
+            case ACT_SLEEP:
+                showSleepDialog();
+                break;
+            case ACT_NEW_PLAYLIST:
+                newPlaylist(Collections.<String>emptyList());
+                break;
+            case ACT_SAVE_QUEUE:
+                if (svc == null) return;
+                ArrayList<String> paths = new ArrayList<>();
+                for (Track t : svc.playOrder()) paths.add(t.path);
+                newPlaylist(paths);
                 break;
         }
     }
 
     private boolean onRowLongClick(final Row r) {
-        if (r == null || r.type != Row.TRACK || svc == null) return false;
+        if (r == null) return false;
+        if (r.type == Row.PLAYLIST) {
+            playlistMenu(r);
+            return true;
+        }
+        if (r.type != Row.TRACK || svc == null) return false;
         final Track t = r.track;
-        final boolean inQueue = currentPage().isQueue && !searchMode;
+        final Page page = currentPage();
+        final boolean inQueue = page.isQueue && !searchMode;
+        final boolean inPlaylist = page.playlistId >= 0 && !searchMode;
         final ArrayList<String> labels = new ArrayList<>();
         final ArrayList<Runnable> actions = new ArrayList<>();
         if (inQueue) {
@@ -681,15 +860,226 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             labels.add("Thêm vào hàng chờ");
             actions.add(() -> { svc.addToQueue(t); toast("Đã thêm vào hàng chờ"); });
         }
+        if (inPlaylist) {
+            final long id = page.playlistId;
+            labels.add("Xóa khỏi playlist");
+            actions.add(() -> { UserData.get(this).removeFromPlaylist(id, r.listIndex); refreshCurrentPage(); });
+            if (r.index > 0) {
+                final int above = rowForIndex(page, r.index - 1).listIndex;
+                labels.add("Chuyển lên");
+                actions.add(() -> { UserData.get(this).movePlaylistItem(id, r.listIndex, above); refreshCurrentPage(); });
+            }
+            if (r.index < page.tracks.size() - 1) {
+                final int below = rowForIndex(page, r.index + 1).listIndex;
+                labels.add("Chuyển xuống");
+                actions.add(() -> { UserData.get(this).movePlaylistItem(id, r.listIndex, below); refreshCurrentPage(); });
+            }
+        }
+        labels.add("Thêm vào playlist…");
+        actions.add(() -> addToPlaylist(Collections.singletonList(t.path)));
         labels.add("Đến album");
         actions.add(() -> openGroup(lib.albumOf(lib.resolve(t))));
         labels.add("Đến nghệ sĩ");
         actions.add(() -> openGroup(lib.artistOf(lib.resolve(t))));
-        new AlertDialog.Builder(this, Ui.light ? AlertDialog.THEME_HOLO_LIGHT : AlertDialog.THEME_HOLO_DARK)
-                .setTitle(t.title)
-                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
-                .show();
+        labels.add("Sửa thông tin bài hát");
+        actions.add(() -> editInfo(lib.resolve(t)));
+        labels.add("Xóa khỏi máy…");
+        actions.add(() -> confirmDelete(lib.resolve(t)));
+        show(dialog().setTitle(t.title)
+                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run()));
         return true;
+    }
+
+    /** The track row playing context position i on a playlist page. */
+    private static Row rowForIndex(Page page, int i) {
+        for (Row row : page.rows) if (row.type == Row.TRACK && row.index == i) return row;
+        return null;
+    }
+
+    private void playlistMenu(final Row r) {
+        final long id = r.playlistId;
+        String[] items = {"Phát", "Phát ngẫu nhiên", "Đổi tên", "Xóa playlist"};
+        show(dialog().setTitle(r.title).setItems(items, (d, which) -> {
+            List<Track> tracks = resolvePaths(UserData.get(this).playlistPaths(id));
+            switch (which) {
+                case 0:
+                case 1:
+                    if (svc != null && !tracks.isEmpty()) svc.playList(tracks, which == 1 ? -1 : 0, which == 1);
+                    break;
+                case 2:
+                    prompt("Đổi tên playlist", r.title, name -> {
+                        UserData.get(this).renamePlaylist(id, name);
+                        refreshRoot();
+                    });
+                    break;
+                case 3:
+                    show(dialog().setTitle("Xóa playlist “" + r.title + "”?")
+                            .setMessage("Chỉ xóa danh sách, các bài hát vẫn còn trong máy.")
+                            .setNegativeButton("Hủy", null)
+                            .setPositiveButton("Xóa", (d2, w2) -> {
+                                UserData.get(this).deletePlaylist(id);
+                                refreshRoot();
+                            }));
+                    break;
+            }
+        }));
+    }
+
+    // ---- dialogs ----
+
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this, Ui.light ? AlertDialog.THEME_HOLO_LIGHT : AlertDialog.THEME_HOLO_DARK);
+    }
+
+    private AlertDialog show(AlertDialog.Builder b) {
+        AlertDialog d = b.create();
+        dialogsOpen++;
+        d.setOnDismissListener(x -> dialogsOpen--);
+        d.show();
+        return d;
+    }
+
+    private EditText field(String value, String hint) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setText(value == null ? "" : value);
+        e.setHint(hint);
+        e.setSelection(e.length());
+        return e;
+    }
+
+    private void prompt(String title, String initial, final TextChoice done) {
+        final EditText input = field(initial, null);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(16), 0);
+        box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        show(dialog().setTitle(title).setView(box)
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("OK", (d, w) -> {
+                    String text = input.getText().toString().trim();
+                    if (!text.isEmpty()) done.picked(text);
+                }));
+    }
+
+    private void newPlaylist(final List<String> paths) {
+        prompt("Tên playlist mới", "", name -> {
+            UserData data = UserData.get(this);
+            long id = data.createPlaylist(name);
+            if (!paths.isEmpty()) data.addToPlaylist(id, paths);
+            toast(paths.isEmpty() ? "Đã tạo “" + name + "”" : "Đã lưu " + paths.size() + " bài vào “" + name + "”");
+            refreshRoot();
+        });
+    }
+
+    private void addToPlaylist(final List<String> paths) {
+        final List<UserData.Playlist> lists = UserData.get(this).playlists();
+        String[] items = new String[lists.size() + 1];
+        for (int i = 0; i < lists.size(); i++) items[i] = lists.get(i).name;
+        items[lists.size()] = "+ Tạo playlist mới…";
+        show(dialog().setTitle("Thêm vào playlist").setItems(items, (d, which) -> {
+            if (which == lists.size()) {
+                newPlaylist(paths);
+                return;
+            }
+            UserData.get(this).addToPlaylist(lists.get(which).id, paths);
+            toast("Đã thêm vào “" + lists.get(which).name + "”");
+            refreshCurrentPage();
+        }));
+    }
+
+    private void editInfo(final Track t) {
+        final EditText title = field(t.title, "Tên bài hát");
+        final EditText artist = field(t.artist, "Nghệ sĩ");
+        final EditText album = field(t.album, "Album");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(16), 0);
+        for (EditText e : new EditText[] {title, artist, album}) {
+            box.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        show(dialog().setTitle("Sửa thông tin bài hát").setView(box)
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Lưu", (d, w) -> {
+                    UserData.get(this).setOverride(t.path, title.getText().toString(),
+                            artist.getText().toString(), album.getText().toString());
+                    lib.reloadOverrides();
+                    toast("Đã lưu. File nhạc gốc không bị thay đổi.");
+                }));
+    }
+
+    private void confirmDelete(final Track t) {
+        show(dialog().setTitle("Xóa “" + t.title + "” khỏi máy?")
+                .setMessage("File nhạc (và file lời .lrc đi kèm, nếu có) sẽ bị xóa hẳn, không khôi phục được.")
+                .setNegativeButton("Hủy", null)
+                .setPositiveButton("Xóa", (d, w) -> {
+                    java.io.File audio = new java.io.File(t.path);
+                    if (!audio.delete() && audio.exists()) {
+                        toast("Không xóa được file. Kiểm tra quyền Shared Files của Tune10.");
+                        return;
+                    }
+                    String name = audio.getName();
+                    int dot = name.lastIndexOf('.');
+                    new java.io.File(audio.getParentFile(), (dot > 0 ? name.substring(0, dot) : name) + ".lrc")
+                            .delete();
+                    UserData.get(this).forget(t.path);
+                    toast("Đã xóa “" + t.title + "”");
+                    lib.rescan();
+                }));
+    }
+
+    private void showSleepDialog() {
+        if (svc == null) return;
+        final int[] minutes = {0, 15, 30, 45, 60, 90, -1};
+        String[] items = {"Tắt hẹn giờ", "15 phút", "30 phút", "45 phút", "60 phút", "90 phút", "Hết bài đang phát"};
+        show(dialog().setTitle("Hẹn giờ tắt nhạc · " + sleepStatus()).setItems(items, (d, which) -> {
+            svc.setSleepTimer(minutes[which]);
+            toast(minutes[which] == 0 ? "Đã tắt hẹn giờ" : sleepStatus());
+        }));
+    }
+
+    // ---- laptop sync ----
+
+    private void startSync(String host) {
+        if (sync != null) return;
+        final android.content.SharedPreferences prefs = getSharedPreferences("sync", MODE_PRIVATE);
+        final AlertDialog progress = show(dialog().setTitle("Nhận nhạc từ laptop")
+                .setMessage("Đang tìm laptop…")
+                .setCancelable(false)
+                .setNegativeButton("Hủy", (d, w) -> {
+                    if (sync != null) sync.cancel();
+                }));
+        sync = new LaptopSync();
+        sync.start(host != null ? host : prefs.getString("host", null), new LaptopSync.Listener() {
+            @Override
+            public void onStatus(String text) {
+                progress.setMessage(text);
+            }
+
+            @Override
+            public void onFound(String found) {
+                prefs.edit().putString("host", found).apply();
+            }
+
+            @Override
+            public void onDone(int downloaded, int skipped, String error, boolean notFound) {
+                sync = null;
+                if (progress.isShowing()) progress.dismiss();
+                if (notFound) {
+                    show(dialog().setTitle("Không tìm thấy laptop")
+                            .setMessage(error + "\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x).")
+                            .setNegativeButton("Đóng", null)
+                            .setPositiveButton("Nhập địa chỉ", (d, w) ->
+                                    prompt("Địa chỉ laptop", prefs.getString("host", "169.254."), MainActivity.this::startSync)));
+                    return;
+                }
+                String summary = downloaded > 0 ? "Đã nhận " + downloaded + " file" : "Không có file mới";
+                if (skipped > 0) summary += " · bỏ qua " + skipped + " file đã có";
+                toast(error == null ? summary : error + (downloaded > 0 ? "\n" + summary : ""));
+                if (downloaded > 0) rescan();
+            }
+        });
     }
 
     private void openGroup(Library.Group g) {
@@ -769,6 +1159,11 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                                         radius));
                     }
                     break;
+                case Row.PLAYLIST:
+                    artView.setTag(null);
+                    artView.setImageDrawable(PlaceholderDrawable.of(r.title, Glyphs.PLAYLIST,
+                            PlaceholderDrawable.SHAPE_ROUNDED, radius));
+                    break;
                 default:
                     artView.setTag(null);
                     artView.setImageDrawable(PlaceholderDrawable.action(r.glyph, radius));
@@ -795,7 +1190,10 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             return;
         }
         emptyIcon.glyph(Glyphs.NOTE);
-        if (!lib.tracks().isEmpty()) {
+        if (currentPage() != null && currentPage().emptyText != null) {
+            emptyIcon.glyph(Glyphs.PLAYLIST);
+            emptyText.setText(currentPage().emptyText);
+        } else if (!lib.tracks().isEmpty()) {
             emptyText.setText("Trống");
         } else if (!lib.isLoaded() || lib.isScanning()) {
             emptyText.setText(lib.status().isEmpty() ? "Đang tìm nhạc…" : lib.status());
@@ -824,6 +1222,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     @Override
     public void onLibraryChanged() {
         refreshRoot();
+        if (!stack.isEmpty() && currentPage().playlistId >= 0) refreshCurrentPage();
         if (searchMode) runSearch();
         if (svc != null) onPlayerChanged();
     }
@@ -934,9 +1333,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         npTitle.setText(t.title);
         npArtist.setText(t.artistOrUnknown());
         npAlbum.setText(t.albumOrFolder());
-        // With lyrics covering the title, the header names the song instead of the queue position.
-        npHeader.setText(settings.lyrics ? t.title + "  ·  " + t.artistOrUnknown()
-                : "ĐANG PHÁT  ·  " + (svc.queuePosition() + 1) + " / " + svc.queueSize());
+        npHeader.setText(npHeaderText(t));
         npShuffle.toggle(svc.isShuffle());
         int repeat = svc.repeatMode();
         npRepeat.glyph(repeat == PlayerService.REPEAT_ONE ? Glyphs.REPEAT_ONE : Glyphs.REPEAT)
@@ -956,6 +1353,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 animateTrackChange(queuePos >= lastQueuePos || wrappedForward ? 1 : -1);
             }
             currentPath = t.path;
+            if (tab == TAB_HOME && stack.isEmpty() && !searchMode) refreshRoot();
             art.load(miniArt, t, Ui.dp(40), ArtCache.ROUNDED, Ui.dpf(6),
                     PlaceholderDrawable.of(t.albumOrFolder(), Glyphs.NOTE, PlaceholderDrawable.SHAPE_ROUNDED, Ui.dpf(6)));
             loadNowArt(t);
@@ -1021,14 +1419,30 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         });
     }
 
+    /** With lyrics covering the title, the header names the song instead of the queue position. */
+    private String npHeaderText(Track t) {
+        String h = settings.lyrics ? t.title + "  ·  " + t.artistOrUnknown()
+                : "ĐANG PHÁT  ·  " + (svc.queuePosition() + 1) + " / " + svc.queueSize();
+        if (svc.sleepsAfterTrack()) return h + "  ·  dừng sau bài này";
+        long left = svc.sleepRemaining();
+        return left > 0 ? h + "  ·  tắt sau " + Ui.time(left) : h;
+    }
+
     private void updateProgress() {
-        if (svc == null || svc.current() == null) return;
+        if (svc == null) return;
+        String sleep = sleepStatus();
+        if (!sleep.equals(lastSleepStatus) && tab == TAB_HOME && stack.isEmpty() && !searchMode) refreshRoot();
+        if (svc.current() == null) return;
         long pos = svc.position(), dur = svc.duration();
         miniProgress.setFraction(dur > 0 ? pos / (float) dur : 0f);
+        if (frameView.getVisibility() == View.VISIBLE) frameProgress.setFraction(dur > 0 ? pos / (float) dur : 0f);
         if (npOpen) {
             npSeek.setProgress(pos, dur);
             if (!seekDragging) npPos.setText(Ui.time(pos));
             npDur.setText(dur > 0 ? Ui.time(dur) : "--:--");
+            Track t = lib.resolve(svc.current());
+            String header = npHeaderText(t);
+            if (!header.contentEquals(npHeader.getText())) npHeader.setText(header);
             if (settings.lyrics) npLyrics.setPosition(pos);
         }
     }
@@ -1078,6 +1492,43 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         updateSpin();
         ui.removeCallbacks(ticker);
         ui.post(ticker);
+    }
+
+    // ---- active frame (experimental) ----
+
+    private final Runnable showFrameTask = this::showFrame;
+
+    /**
+     * BB10 shows a minimised app as a small live "Active Frame". The runtime gives no direct signal for that,
+     * so losing window focus while none of our dialogs is open is taken as being minimised.
+     */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        ui.removeCallbacks(showFrameTask);
+        if (hasFocus) {
+            frameView.setVisibility(View.GONE);
+        } else if (settings.activeFrame && dialogsOpen == 0 && svc != null && svc.current() != null) {
+            ui.postDelayed(showFrameTask, 150);
+        }
+    }
+
+    private void showFrame() {
+        if (svc == null || svc.current() == null) return;
+        Track t = lib.resolve(svc.current());
+        frameTitle.setText(t.title);
+        frameArtist.setText(t.artistOrUnknown());
+        frameArtist.setTextColor(Ui.accent);
+        if (nowSharp != null) frameArt.setImageBitmap(nowSharp);
+        else frameArt.setImageDrawable(PlaceholderDrawable.of(t.albumOrFolder(), Glyphs.NOTE,
+                PlaceholderDrawable.SHAPE_ROUNDED, Ui.dpf(10)));
+        frameBg.setImageBitmap(nowBlurred);
+        int[] colors = {(0x99 << 24) | Ui.scrim, (0xE6 << 24) | Ui.scrim};
+        findViewById(R.id.frameScrim).setBackground(
+                new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors));
+        long dur = svc.duration();
+        frameProgress.setFraction(dur > 0 ? svc.position() / (float) dur : 0f);
+        frameView.setVisibility(View.VISIBLE);
     }
 
     // ---- now playing ----
@@ -1342,6 +1793,11 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                     settings.crossfade = i;
                     onSettingsChanged(false, false);
                 });
+        choiceSection("KHUNG THU NHỎ (THỬ NGHIỆM)", "frame", new String[] {"Tắt", "Bật"},
+                settings.activeFrame ? 1 : 0, i -> {
+                    settings.activeFrame = i == 1;
+                    onSettingsChanged(false, false);
+                });
         choiceSection("CỠ CHỮ", "text", new String[] {"Nhỏ", "Vừa", "Lớn"}, settings.textSize, i -> {
             settings.textSize = i;
             onSettingsChanged(true, false);
@@ -1354,9 +1810,12 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         infoSection("LỜI BÀI HÁT", "Đặt file .lrc cùng tên với bài hát, trong cùng thư mục "
                 + "(ví dụ Lạc Trôi.mp3 và Lạc Trôi.lrc). Ở màn hình Đang phát, bấm nút lời bài hát hoặc phím L. "
                 + "Chạm vào một dòng để nghe từ đoạn đó.");
+        infoSection("KHUNG THU NHỎ", "Khi thu nhỏ Tune10, BB10 hiện app thành một khung nhỏ. Bật mục trên để "
+                + "khung đó chỉ hiện ảnh bìa và tên bài cỡ lớn, dễ nhìn. Đây là tính năng thử nghiệm: nếu thẻ "
+                + "hiện ra không đúng lúc, hãy tắt đi.");
         infoSection("PHÍM TẮT", "Thư viện: gõ chữ để tìm · Space phát/dừng\n"
                 + "Đang phát: Space · N bài sau · P bài trước · S trộn · R lặp · Q hàng chờ · E chỉnh âm · "
-                + "L lời bài hát · trackpad trái/phải tua 10 giây");
+                + "L lời bài hát · T hẹn giờ tắt · trackpad trái/phải tua 10 giây");
 
         Ui.applyTheme(settingsBody);
         Ui.applyTextScale(settingsBody);
@@ -1510,6 +1969,9 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 return true;
             case KeyEvent.KEYCODE_L:
                 if (e.getRepeatCount() == 0) toggleLyrics();
+                return true;
+            case KeyEvent.KEYCODE_T:
+                if (e.getRepeatCount() == 0) showSleepDialog();
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 seekBy(-SEEK_STEP_MS);
