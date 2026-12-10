@@ -90,14 +90,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private PlayerService svc;
     private boolean bound, npOpen, searchMode, pendingOpenNp, manualRescan;
     private int tab = TAB_HOME;
-    /** Open dialogs; while any is up, losing window focus is not the app being minimised. */
-    private int dialogsOpen;
     private LaptopSync sync;
     private String lastSleepStatus = "";
-    private View frameView;
-    private ImageView frameArt, frameBg;
-    private TextView frameTitle, frameArtist;
-    private ProgressLine frameProgress;
     private Page root;
     private final ArrayList<Page> stack = new ArrayList<>();
     private String currentPath;
@@ -206,8 +200,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     @Override
     protected void onResume() {
         super.onResume();
-        ui.removeCallbacks(showFrameTask);
-        frameView.setVisibility(View.GONE);
         ui.removeCallbacks(ticker);
         ui.post(ticker);
         updateSpin();
@@ -217,8 +209,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     protected void onPause() {
         ui.removeCallbacks(ticker);
         npVinyl.setSpinning(false);
-        // Minimising pauses the activity; switch at once so the Active Frame snapshot shows the card.
-        if (settings.activeFrame && svc != null && svc.current() != null) showFrame();
         super.onPause();
     }
 
@@ -285,13 +275,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                     : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
             tabViews[i] = tv;
         }
-
-        frameView = findViewById(R.id.frameView);
-        frameArt = (ImageView) findViewById(R.id.frameArt);
-        frameBg = (ImageView) findViewById(R.id.frameBg);
-        frameTitle = (TextView) findViewById(R.id.frameTitle);
-        frameArtist = (TextView) findViewById(R.id.frameArtist);
-        frameProgress = (ProgressLine) findViewById(R.id.frameProgress);
 
         icon(R.id.btnSearch, Glyphs.SEARCH, "Tìm kiếm").scale(0.55f).setOnClickListener(v -> startSearch(""));
         icon(R.id.btnSettings, Glyphs.SETTINGS, "Cài đặt").scale(0.55f).setOnClickListener(v -> openSettings());
@@ -937,8 +920,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
 
     private AlertDialog show(AlertDialog.Builder b) {
         AlertDialog d = b.create();
-        dialogsOpen++;
-        d.setOnDismissListener(x -> dialogsOpen--);
         d.show();
         return d;
     }
@@ -1438,9 +1419,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (!sleep.equals(lastSleepStatus) && tab == TAB_HOME && stack.isEmpty() && !searchMode) refreshRoot();
         if (svc.current() == null) return;
         long pos = svc.position(), dur = svc.duration();
-        miniProgress.setFraction(dur > 0 ? pos / (float) dur : 0f);
-        if (frameView.getVisibility() == View.VISIBLE) frameProgress.setFraction(dur > 0 ? pos / (float) dur : 0f);
-        if (npOpen) {
+        miniProgress.setFraction(dur > 0 ? pos / (float) dur : 0f);        if (npOpen) {
             npSeek.setProgress(pos, dur);
             if (!seekDragging) npPos.setText(Ui.time(pos));
             npDur.setText(dur > 0 ? Ui.time(dur) : "--:--");
@@ -1496,43 +1475,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         updateSpin();
         ui.removeCallbacks(ticker);
         ui.post(ticker);
-    }
-
-    // ---- active frame (experimental) ----
-
-    private final Runnable showFrameTask = this::showFrame;
-
-    /**
-     * BB10 shows a minimised app as a small live "Active Frame". The runtime gives no direct signal for that,
-     * so losing window focus while none of our dialogs is open is taken as being minimised.
-     */
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        ui.removeCallbacks(showFrameTask);
-        if (hasFocus) {
-            frameView.setVisibility(View.GONE);
-        } else if (settings.activeFrame && dialogsOpen == 0 && svc != null && svc.current() != null) {
-            ui.postDelayed(showFrameTask, 150);
-        }
-    }
-
-    private void showFrame() {
-        if (svc == null || svc.current() == null) return;
-        Track t = lib.resolve(svc.current());
-        frameTitle.setText(t.title);
-        frameArtist.setText(t.artistOrUnknown());
-        frameArtist.setTextColor(Ui.accent);
-        if (nowSharp != null) frameArt.setImageBitmap(nowSharp);
-        else frameArt.setImageDrawable(PlaceholderDrawable.of(t.albumOrFolder(), Glyphs.NOTE,
-                PlaceholderDrawable.SHAPE_ROUNDED, Ui.dpf(10)));
-        frameBg.setImageBitmap(nowBlurred);
-        int[] colors = {(0x99 << 24) | Ui.scrim, (0xE6 << 24) | Ui.scrim};
-        findViewById(R.id.frameScrim).setBackground(
-                new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors));
-        long dur = svc.duration();
-        frameProgress.setFraction(dur > 0 ? svc.position() / (float) dur : 0f);
-        frameView.setVisibility(View.VISIBLE);
     }
 
     // ---- now playing ----
@@ -1797,11 +1739,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                     settings.crossfade = i;
                     onSettingsChanged(false, false);
                 });
-        choiceSection("KHUNG THU NHỎ (THỬ NGHIỆM)", "frame", new String[] {"Tắt", "Bật"},
-                settings.activeFrame ? 1 : 0, i -> {
-                    settings.activeFrame = i == 1;
-                    onSettingsChanged(false, false);
-                });
         choiceSection("CỠ CHỮ", "text", new String[] {"Nhỏ", "Vừa", "Lớn"}, settings.textSize, i -> {
             settings.textSize = i;
             onSettingsChanged(true, false);
@@ -1814,9 +1751,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         infoSection("LỜI BÀI HÁT", "Đặt file .lrc cùng tên với bài hát, trong cùng thư mục "
                 + "(ví dụ Lạc Trôi.mp3 và Lạc Trôi.lrc). Ở màn hình Đang phát, bấm nút lời bài hát hoặc phím L. "
                 + "Chạm vào một dòng để nghe từ đoạn đó.");
-        infoSection("KHUNG THU NHỎ", "Khi thu nhỏ Tune10, BB10 hiện app thành một khung nhỏ. Bật mục trên để "
-                + "khung đó chỉ hiện ảnh bìa và tên bài cỡ lớn, dễ nhìn. Đây là tính năng thử nghiệm: nếu thẻ "
-                + "hiện ra không đúng lúc, hãy tắt đi.");
         infoSection("PHÍM TẮT", "Thư viện: gõ chữ để tìm · Space phát/dừng\n"
                 + "Đang phát: Space · N bài sau · P bài trước · S trộn · R lặp · Q hàng chờ · E chỉnh âm · "
                 + "L lời bài hát · T hẹn giờ tắt · trackpad trái/phải tua 10 giây");

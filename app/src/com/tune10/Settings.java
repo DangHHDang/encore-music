@@ -18,9 +18,6 @@ final class Settings {
     boolean lyrics;
     /** Index into CROSSFADE_SECONDS. */
     int crossfade;
-    /** Experimental: a large now-playing card while BB10 shows the app minimised as an Active Frame. */
-    boolean activeFrame;
-
     static final int[] CROSSFADE_SECONDS = {0, 3, 6, 10};
 
     /** Read by the player service, which has no Settings instance of its own. */
@@ -38,9 +35,7 @@ final class Settings {
         s.textSize = clamp(p.getInt("textSize", s.textSize), 0, 2);
         s.density = clamp(p.getInt("density", s.density), 0, 2);
         s.lyrics = p.getBoolean("lyrics", false);
-        s.crossfade = clamp(p.getInt("crossfade", 0), 0, CROSSFADE_SECONDS.length - 1);
-        s.activeFrame = p.getBoolean("activeFrame", false);
-        return s;
+        s.crossfade = clamp(p.getInt("crossfade", 0), 0, CROSSFADE_SECONDS.length - 1);        return s;
     }
 
     void save(Context c) {
@@ -51,9 +46,7 @@ final class Settings {
                 .putInt("textSize", textSize)
                 .putInt("density", density)
                 .putBoolean("lyrics", lyrics)
-                .putInt("crossfade", crossfade)
-                .putBoolean("activeFrame", activeFrame)
-                .apply();
+                .putInt("crossfade", crossfade)                .apply();
     }
 
     float textScale() {
