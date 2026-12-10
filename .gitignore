@@ -1,0 +1,6 @@
+build/
+# Signing key: keep a backup elsewhere. Losing it means updates must uninstall the app first.
+keystore/
+# Music and wallpapers waiting to go to the phone.
+to_phone/
+*.args

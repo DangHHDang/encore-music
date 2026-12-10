@@ -1,0 +1,771 @@
+package com.tune10;
+
+import android.app.Notification;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.media.AudioManager;
+import android.os.Binder;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+public final class PlayerService extends Service implements AudioManager.OnAudioFocusChangeListener {
+
+    interface Listener {
+        void onPlayerChanged();
+    }
+
+    static final String ACTION_TOGGLE = "com.tune10.TOGGLE";
+    static final String ACTION_NEXT = "com.tune10.NEXT";
+    static final String ACTION_PREV = "com.tune10.PREV";
+    static final int REPEAT_OFF = 0, REPEAT_ALL = 1, REPEAT_ONE = 2;
+    private static final int NOTIFICATION_ID = 1;
+
+    final class LocalBinder extends Binder {
+        PlayerService service() {
+            return PlayerService.this;
+        }
+    }
+
+    private final LocalBinder binder = new LocalBinder();
+    private final Handler handler = new Handler();
+    private final ArrayList<Listener> listeners = new ArrayList<>();
+    private final Random random = new Random();
+
+    /** Tracks in the order they were queued. */
+    private final ArrayList<Track> queue = new ArrayList<>();
+    /** Play order: indexes into queue. Identity unless shuffled. */
+    private final ArrayList<Integer> order = new ArrayList<>();
+    private int pos = -1;
+    private boolean shuffle;
+    private int repeat = REPEAT_OFF;
+
+    private Backend backend;
+    /** The previous track while it fades out under the new one; null outside a crossfade. */
+    private Backend fadingOut;
+    private long fadeStart;
+    private AudioFx fx;
+    private PowerManager.WakeLock wakeLock;
+    /** Prepare failures of the equalizing backend in a row; after a few, the system player is used directly. */
+    private int dspFailures;
+    private boolean dspDisabled;
+    private boolean prepared, preparing, playWhenReady, resumeOnFocusGain;
+    private int pendingSeek = -1;
+    private int consecutiveErrors;
+    private String lastError;
+    private AudioManager audio;
+    private boolean noisyRegistered, foreground;
+
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())) pause();
+        }
+    };
+
+    /** Equal-power fade: the sum of the two tracks stays at a steady loudness. */
+    private final Runnable fadeStep = new Runnable() {
+        @Override
+        public void run() {
+            if (fadingOut == null) return;
+            long ms = Settings.crossfadeMs(PlayerService.this);
+            float t = ms <= 0 ? 1f : (android.os.SystemClock.uptimeMillis() - fadeStart) / (float) ms;
+            if (t >= 1f) {
+                endFade();
+                return;
+            }
+            if (prepared) backend.setVolume((float) Math.sin(t * Math.PI / 2));
+            fadingOut.setVolume((float) Math.cos(t * Math.PI / 2));
+            handler.postDelayed(this, 40);
+        }
+    };
+
+    /** While playing, watches for the moment to start fading into the next track. */
+    private final Runnable crossfadeWatch = new Runnable() {
+        @Override
+        public void run() {
+            maybeStartCrossfade();
+            if (playWhenReady) handler.postDelayed(this, 200);
+        }
+    };
+
+    private final Runnable periodicSave = new Runnable() {
+        @Override
+        public void run() {
+            saveState();
+            if (playWhenReady) handler.postDelayed(this, 5000);
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        wakeLock = ((PowerManager) getSystemService(POWER_SERVICE))
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tune10:playback");
+        wakeLock.setReferenceCounted(false);
+        restore();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return binder;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String a = intent == null ? null : intent.getAction();
+        if (ACTION_TOGGLE.equals(a)) toggle();
+        else if (ACTION_NEXT.equals(a)) next();
+        else if (ACTION_PREV.equals(a)) prev();
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (!playWhenReady) stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        saveState();
+        handler.removeCallbacksAndMessages(null);
+        releaseBackend();
+        wakeLock.release();
+        audio.abandonAudioFocus(this);
+        audio.unregisterMediaButtonEventReceiver(new ComponentName(this, MediaButtonReceiver.class));
+        setNoisyReceiver(false);
+        stopForeground(true);
+        super.onDestroy();
+    }
+
+    void addListener(Listener l) {
+        listeners.add(l);
+    }
+
+    void removeListener(Listener l) {
+        listeners.remove(l);
+    }
+
+    // ---- state ----
+
+    Track current() {
+        return pos >= 0 && pos < order.size() ? queue.get(order.get(pos)) : null;
+    }
+
+    boolean isPlaying() {
+        return playWhenReady;
+    }
+
+    boolean isShuffle() {
+        return shuffle;
+    }
+
+    int repeatMode() {
+        return repeat;
+    }
+
+    int queuePosition() {
+        return pos;
+    }
+
+    int queueSize() {
+        return order.size();
+    }
+
+    /** The queue in play order. */
+    List<Track> playOrder() {
+        ArrayList<Track> out = new ArrayList<>(order.size());
+        for (int i : order) out.add(queue.get(i));
+        return out;
+    }
+
+    Track upNext() {
+        if (order.isEmpty()) return null;
+        if (repeat == REPEAT_ONE) return current();
+        if (pos + 1 < order.size()) return queue.get(order.get(pos + 1));
+        return repeat == REPEAT_ALL ? queue.get(order.get(0)) : null;
+    }
+
+    long position() {
+        if (prepared) return backend.position();
+        return Math.max(pendingSeek, 0);
+    }
+
+    long duration() {
+        if (prepared && backend.duration() > 0) return backend.duration();
+        Track t = current();
+        return t == null ? 0 : t.duration;
+    }
+
+    boolean isPrepared() {
+        return prepared;
+    }
+
+    /** Whether the equalizer is heard on the current track (false while on the system player). */
+    boolean fxActive() {
+        return prepared && backend.appliesFx();
+    }
+
+    String takeError() {
+        String e = lastError;
+        lastError = null;
+        return e;
+    }
+
+    // ---- queue ----
+
+    /** Plays list from startIndex; with shuffle, startIndex < 0 picks a random first track. */
+    void playList(List<Track> list, int startIndex, boolean shuffled) {
+        if (list.isEmpty()) return;
+        queue.clear();
+        queue.addAll(list);
+        shuffle = shuffled;
+        int first = startIndex >= 0 ? startIndex : (shuffled ? random.nextInt(list.size()) : 0);
+        buildOrder(first);
+        pos = shuffle ? 0 : first;
+        pendingSeek = -1;
+        consecutiveErrors = 0;
+        saveQueue();
+        load(true);
+    }
+
+    void playNext(Track t) {
+        if (current() == null) {
+            playList(Collections.singletonList(t), 0, false);
+            return;
+        }
+        queue.add(t);
+        order.add(pos + 1, queue.size() - 1);
+        saveQueue();
+        changed();
+    }
+
+    void addToQueue(Track t) {
+        if (current() == null) {
+            playList(Collections.singletonList(t), 0, false);
+            return;
+        }
+        queue.add(t);
+        order.add(queue.size() - 1);
+        saveQueue();
+        changed();
+    }
+
+    /** Removes the entry at a play-order position; the current track cannot be removed. */
+    void removeAt(int orderPos) {
+        if (orderPos == pos || orderPos < 0 || orderPos >= order.size()) return;
+        order.remove(orderPos);
+        if (orderPos < pos) pos--;
+        saveQueue();
+        changed();
+    }
+
+    /**
+     * Drops queued tracks that are no longer in the library (deleted, or the card removed).
+     * If the current track is gone, playback stops on the next surviving track; an empty queue hides the player.
+     */
+    void retainOnly(Set<String> paths) {
+        ArrayList<Track> keptQueue = new ArrayList<>();
+        ArrayList<Integer> keptOrder = new ArrayList<>();
+        HashMap<Integer, Integer> remap = new HashMap<>();
+        int newPos = -1, keptBefore = 0;
+        for (int i = 0; i < order.size(); i++) {
+            int qi = order.get(i);
+            Track t = queue.get(qi);
+            if (!paths.contains(t.path)) continue;
+            Integer ni = remap.get(qi);
+            if (ni == null) {
+                ni = keptQueue.size();
+                keptQueue.add(t);
+                remap.put(qi, ni);
+            }
+            if (i == pos) newPos = keptOrder.size();
+            if (i < pos) keptBefore++;
+            keptOrder.add(ni);
+        }
+        if (keptOrder.size() == order.size()) return;
+
+        boolean currentGone = current() != null && newPos < 0;
+        if (currentGone) {
+            pause();
+            releaseBackend();
+            pendingSeek = -1;
+            newPos = keptOrder.isEmpty() ? -1 : Math.min(keptBefore, keptOrder.size() - 1);
+        }
+        queue.clear();
+        queue.addAll(keptQueue);
+        order.clear();
+        order.addAll(keptOrder);
+        pos = newPos;
+        saveQueue();
+        onPlayStateChanged();
+    }
+
+    void jumpTo(int orderPos) {
+        if (orderPos < 0 || orderPos >= order.size()) return;
+        pos = orderPos;
+        pendingSeek = -1;
+        load(true);
+    }
+
+    void toggleShuffle() {
+        Track cur = current();
+        int curIndex = cur == null ? -1 : order.get(pos);
+        // Rebuild from the entries still in the queue, keeping removed ones out.
+        ArrayList<Integer> live = new ArrayList<>(order);
+        Collections.sort(live);
+        shuffle = !shuffle;
+        order.clear();
+        if (shuffle) {
+            if (curIndex >= 0) live.remove(Integer.valueOf(curIndex));
+            Collections.shuffle(live, random);
+            if (curIndex >= 0) order.add(curIndex);
+            order.addAll(live);
+            pos = curIndex >= 0 ? 0 : -1;
+        } else {
+            order.addAll(live);
+            pos = curIndex >= 0 ? order.indexOf(curIndex) : -1;
+        }
+        saveQueue();
+        changed();
+    }
+
+    void cycleRepeat() {
+        repeat = (repeat + 1) % 3;
+        saveState();
+        changed();
+    }
+
+    private void buildOrder(int first) {
+        order.clear();
+        for (int i = 0; i < queue.size(); i++) order.add(i);
+        if (shuffle) {
+            order.remove(Integer.valueOf(first));
+            Collections.shuffle(order, random);
+            order.add(0, first);
+        }
+    }
+
+    // ---- transport ----
+
+    void toggle() {
+        if (playWhenReady) pause();
+        else play();
+    }
+
+    private boolean requestFocus() {
+        if (audio.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+                != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            return false;
+        }
+        audio.registerMediaButtonEventReceiver(new ComponentName(this, MediaButtonReceiver.class));
+        return true;
+    }
+
+    void play() {
+        if (current() == null || !requestFocus()) return;
+        playWhenReady = true;
+        if (prepared) {
+            backend.setVolume(1f);
+            backend.start();
+        } else if (!preparing) {
+            load(true);
+            return;
+        }
+        onPlayStateChanged();
+    }
+
+    void pause() {
+        pauseInternal();
+        resumeOnFocusGain = false;
+        audio.abandonAudioFocus(this);
+    }
+
+    private void pauseInternal() {
+        playWhenReady = false;
+        endFade();
+        if (prepared) backend.pause();
+        onPlayStateChanged();
+    }
+
+    void next() {
+        advance(true);
+    }
+
+    void prev() {
+        if (position() > 3000 || pos <= 0 && repeat != REPEAT_ALL) {
+            seekTo(0);
+            return;
+        }
+        pos = pos > 0 ? pos - 1 : order.size() - 1;
+        pendingSeek = -1;
+        load(playWhenReady);
+    }
+
+    void seekTo(long ms) {
+        endFade();
+        if (prepared) backend.seekTo(ms);
+        else pendingSeek = (int) ms;
+        saveState();
+        changed();
+    }
+
+    private void advance(boolean byUser) {
+        if (order.isEmpty()) return;
+        if (!byUser && repeat == REPEAT_ONE) {
+            pendingSeek = -1;
+            load(true);
+            return;
+        }
+        pendingSeek = -1;
+        if (pos + 1 < order.size()) {
+            pos++;
+            load(byUser ? playWhenReady : true);
+        } else if (repeat == REPEAT_ALL || byUser) {
+            pos = 0;
+            load(byUser ? playWhenReady : true);
+        } else {
+            // End of the queue: rewind to the start and stop.
+            pos = 0;
+            load(false);
+        }
+    }
+
+    AudioFx fx() {
+        if (fx == null) fx = new AudioFx(this);
+        return fx;
+    }
+
+    /** Next play-order position for an automatic advance, or -1 when playback would stop. */
+    private int autoNextPosition() {
+        if (repeat == REPEAT_ONE || order.isEmpty()) return -1;
+        if (pos + 1 < order.size()) return pos + 1;
+        return repeat == REPEAT_ALL ? 0 : -1;
+    }
+
+    private void maybeStartCrossfade() {
+        if (!playWhenReady || !prepared || fadingOut != null) return;
+        long ms = Settings.crossfadeMs(this);
+        if (ms <= 0) return;
+        long dur = backend.duration();
+        // Short tracks would spend most of their length fading.
+        if (dur <= 0 || dur < ms * 3 || dur - backend.position() > ms) return;
+        int next = autoNextPosition();
+        if (next < 0) return;
+        // The old backend keeps playing (its callbacks are now ignored) while the next one starts silent.
+        fadingOut = backend;
+        backend = null;
+        prepared = false;
+        pos = next;
+        pendingSeek = -1;
+        consecutiveErrors = 0;
+        preparing = true;
+        openBackend(current(), !dspDisabled);
+        saveState();
+        onPlayStateChanged();
+    }
+
+    /** Stops any fade at once: the outgoing track is dropped and the current one goes to full volume. */
+    private void endFade() {
+        handler.removeCallbacks(fadeStep);
+        if (fadingOut != null) {
+            fadingOut.release();
+            fadingOut = null;
+        }
+        if (prepared && backend != null) backend.setVolume(1f);
+    }
+
+    private void releaseBackend() {
+        endFade();
+        if (backend != null) backend.release();
+        backend = null;
+        prepared = false;
+        preparing = false;
+    }
+
+    private void load(boolean play) {
+        Track t = current();
+        if (t == null) return;
+        if (play && !requestFocus()) play = false;
+        releaseBackend();
+        preparing = true;
+        playWhenReady = play;
+        openBackend(t, !dspDisabled);
+        saveState();
+        onPlayStateChanged();
+    }
+
+    /** Tries the equalizing backend first; if it cannot open the file, the system player takes over. */
+    private void openBackend(Track t, boolean dsp) {
+        Callbacks cb = new Callbacks(t);
+        backend = dsp ? new DspBackend(t.path, fx(), cb) : new MediaPlayerBackend(t.path, cb);
+        cb.owner = backend;
+        backend.prepare();
+    }
+
+    /** Routes one backend's events to the service, ignoring them once that backend is replaced. */
+    private final class Callbacks implements Backend.Listener {
+        final Track track;
+        Backend owner;
+
+        Callbacks(Track track) {
+            this.track = track;
+        }
+
+        @Override
+        public void onPrepared() {
+            if (owner != backend) return;
+            if (owner instanceof DspBackend) dspFailures = 0;
+            PlayerService.this.onPrepared();
+        }
+
+        @Override
+        public void onCompletion() {
+            if (owner != backend || !prepared) return;
+            advance(false);
+        }
+
+        @Override
+        public void onError(boolean whilePreparing) {
+            if (owner != backend) return;
+            if (whilePreparing && owner instanceof DspBackend) {
+                if (++dspFailures >= 3) dspDisabled = true; // this runtime can't decode for us; stop trying
+                owner.release();
+                openBackend(track, false);
+                return;
+            }
+            onPlaybackError();
+        }
+    }
+
+    private void onPrepared() {
+        preparing = false;
+        prepared = true;
+        consecutiveErrors = 0;
+        if (pendingSeek > 0) backend.seekTo(pendingSeek);
+        pendingSeek = -1;
+        if (playWhenReady && fadingOut != null) {
+            backend.setVolume(0f);
+            backend.start();
+            fadeStart = android.os.SystemClock.uptimeMillis();
+            handler.removeCallbacks(fadeStep);
+            handler.post(fadeStep);
+        } else if (playWhenReady) {
+            endFade();
+            backend.setVolume(1f);
+            backend.start();
+        } else {
+            endFade();
+        }
+        onPlayStateChanged();
+    }
+
+    private void onPlaybackError() {
+        releaseBackend();
+        Track t = current();
+        lastError = "Không phát được: " + (t == null ? "?" : t.fileName());
+        consecutiveErrors++;
+        if (consecutiveErrors < Math.min(order.size(), 8)) {
+            handler.post(() -> advance(false));
+        } else {
+            consecutiveErrors = 0;
+            playWhenReady = false;
+            onPlayStateChanged();
+        }
+    }
+
+    @Override
+    public void onAudioFocusChange(int change) {
+        switch (change) {
+            case AudioManager.AUDIOFOCUS_LOSS:
+                pause();
+                break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                if (playWhenReady) {
+                    resumeOnFocusGain = true;
+                    pauseInternal();
+                }
+                break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                if (prepared) backend.setVolume(0.2f);
+                break;
+            case AudioManager.AUDIOFOCUS_GAIN:
+                if (prepared) backend.setVolume(1f);
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false;
+                    play();
+                }
+                break;
+        }
+    }
+
+    // ---- notification, receivers, listeners ----
+
+    private void onPlayStateChanged() {
+        // Started (not only bound) while playing, so music outlives the activity.
+        if (playWhenReady) startService(new Intent(this, PlayerService.class));
+        // The audio thread decodes in software, so the CPU must stay awake while playing.
+        if (playWhenReady) wakeLock.acquire();
+        else wakeLock.release();
+        setNoisyReceiver(playWhenReady);
+        updateNotification();
+        handler.removeCallbacks(periodicSave);
+        handler.removeCallbacks(crossfadeWatch);
+        if (playWhenReady) {
+            handler.postDelayed(periodicSave, 5000);
+            handler.postDelayed(crossfadeWatch, 200);
+        } else {
+            saveState();
+        }
+        changed();
+    }
+
+    private void changed() {
+        for (Listener l : new ArrayList<>(listeners)) l.onPlayerChanged();
+    }
+
+    private void setNoisyReceiver(boolean on) {
+        if (on == noisyRegistered) return;
+        if (on) registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+        else unregisterReceiver(noisy);
+        noisyRegistered = on;
+    }
+
+    private PendingIntent serviceIntent(String action, int requestCode) {
+        Intent i = new Intent(this, PlayerService.class).setAction(action);
+        return PendingIntent.getService(this, requestCode, i, PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private void updateNotification() {
+        Track t = Library.get(this).resolve(current());
+        if (t == null) {
+            stopForeground(true);
+            foreground = false;
+            // The paused notification was posted with notify(), which stopForeground does not remove.
+            ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(NOTIFICATION_ID);
+            return;
+        }
+        Intent open = new Intent(this, MainActivity.class)
+                .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_NOW_PLAYING, true);
+        Notification n = new Notification.Builder(this)
+                .setSmallIcon(playWhenReady ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause)
+                .setContentTitle(t.title)
+                .setContentText(t.artistOrUnknown())
+                .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT))
+                .setOngoing(playWhenReady)
+                .setShowWhen(false)
+                .addAction(android.R.drawable.ic_media_previous, "", serviceIntent(ACTION_PREV, 1))
+                .addAction(playWhenReady ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, "",
+                        serviceIntent(ACTION_TOGGLE, 2))
+                .addAction(android.R.drawable.ic_media_next, "", serviceIntent(ACTION_NEXT, 3))
+                .build();
+        if (playWhenReady) {
+            startForeground(NOTIFICATION_ID, n);
+            foreground = true;
+        } else {
+            if (foreground) stopForeground(false);
+            foreground = false;
+            ((android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFICATION_ID, n);
+        }
+    }
+
+    // ---- persistence ----
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("player", MODE_PRIVATE);
+    }
+
+    private void saveState() {
+        prefs().edit()
+                .putInt("pos", pos)
+                .putLong("position", position())
+                .putBoolean("shuffle", shuffle)
+                .putInt("repeat", repeat)
+                .apply();
+    }
+
+    /** queue.tsv: one track per line (path, title, artist, album, duration), then the play order. */
+    private void saveQueue() {
+        File f = new File(getFilesDir(), "queue.tsv");
+        Writer w = null;
+        try {
+            w = new OutputStreamWriter(new FileOutputStream(f), "UTF-8");
+            for (Track t : queue) {
+                w.write(t.path + "\t" + nz(t.title) + "\t" + nz(t.artist) + "\t" + nz(t.album) + "\t"
+                        + t.duration + "\n");
+            }
+            StringBuilder sb = new StringBuilder("#order");
+            for (int i : order) sb.append('\t').append(i);
+            w.write(sb.append('\n').toString());
+        } catch (IOException ignored) {
+        } finally {
+            if (w != null) try { w.close(); } catch (IOException ignored) { }
+        }
+        saveState();
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s.replace('\t', ' ').replace('\n', ' ');
+    }
+
+    private void restore() {
+        File f = new File(getFilesDir(), "queue.tsv");
+        if (!f.exists()) return;
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] p = line.split("\t", -1);
+                if (p[0].equals("#order")) {
+                    for (int i = 1; i < p.length; i++) {
+                        int idx = Integer.parseInt(p[i]);
+                        if (idx >= 0 && idx < queue.size()) order.add(idx);
+                    }
+                } else if (p.length >= 5) {
+                    Track t = new Track(p[0]);
+                    t.title = p[1].isEmpty() ? null : p[1];
+                    t.artist = p[2].isEmpty() ? null : p[2];
+                    t.album = p[3].isEmpty() ? null : p[3];
+                    t.duration = Long.parseLong(p[4]);
+                    t.fillFromFileName();
+                    queue.add(t);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            queue.clear();
+            order.clear();
+        } finally {
+            if (r != null) try { r.close(); } catch (IOException ignored) { }
+        }
+        SharedPreferences sp = prefs();
+        shuffle = sp.getBoolean("shuffle", false);
+        repeat = sp.getInt("repeat", REPEAT_OFF);
+        pos = Math.min(sp.getInt("pos", 0), order.size() - 1);
+        long saved = sp.getLong("position", 0);
+        pendingSeek = saved > 0 ? (int) saved : -1;
+    }
+}

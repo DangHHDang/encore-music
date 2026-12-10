@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tune10</string>
+
+    <color name="bg">#FF0E1014</color>
+    <color name="text">#FFF2F3F5</color>
+    <color name="text2">#FF98A0AC</color>
+
+    <style name="AppTheme" parent="@android:style/Theme.Holo.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text2</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+</resources>

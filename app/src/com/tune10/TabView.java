@@ -1,0 +1,56 @@
+package com.tune10;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.view.Gravity;
+import android.widget.TextView;
+
+final class TabView extends TextView {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rect = new RectF();
+    private boolean current;
+
+    TabView(Context c, String label) {
+        super(c);
+        setText(label);
+        setGravity(Gravity.CENTER);
+        setTextSize(14);
+        setSingleLine(true);
+        setFocusable(true);
+        setClickable(true);
+        setCurrent(false);
+    }
+
+    void setCurrent(boolean on) {
+        current = on;
+        setTextColor(on ? Ui.text : Ui.text3);
+        setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        invalidate();
+    }
+
+    @Override
+    protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        invalidate();
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        if (isFocused() || isPressed()) {
+            paint.setColor(isPressed() ? Ui.pressFill : Ui.focusFill);
+            rect.set(Ui.dpf(2), Ui.dpf(8), getWidth() - Ui.dpf(2), getHeight() - Ui.dpf(8));
+            c.drawRoundRect(rect, Ui.dpf(16), Ui.dpf(16), paint);
+        }
+        super.onDraw(c);
+        if (current) {
+            float w = Math.min(getWidth() * 0.4f, Ui.dpf(24));
+            float cx = getWidth() / 2f;
+            paint.setColor(Ui.accent);
+            rect.set(cx - w / 2f, getHeight() - Ui.dpf(5), cx + w / 2f, getHeight() - Ui.dpf(2));
+            c.drawRoundRect(rect, Ui.dpf(2), Ui.dpf(2), paint);
+        }
+    }
+}
