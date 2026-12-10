@@ -206,6 +206,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     @Override
     protected void onResume() {
         super.onResume();
+        ui.removeCallbacks(showFrameTask);
+        frameView.setVisibility(View.GONE);
         ui.removeCallbacks(ticker);
         ui.post(ticker);
         updateSpin();
@@ -215,6 +217,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     protected void onPause() {
         ui.removeCallbacks(ticker);
         npVinyl.setSpinning(false);
+        // Minimising pauses the activity; switch at once so the Active Frame snapshot shows the card.
+        if (settings.activeFrame && svc != null && svc.current() != null) showFrame();
         super.onPause();
     }
 
