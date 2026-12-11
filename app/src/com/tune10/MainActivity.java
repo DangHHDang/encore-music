@@ -285,6 +285,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         crumbPlay = icon(R.id.crumbPlay, Glyphs.PLAY, "Phát tất cả").filled(true).scale(0.42f);
         crumbPlay.setOnClickListener(v -> playPage(false));
         icon(R.id.settingsClose, Glyphs.BACK, "Đóng cài đặt").setOnClickListener(v -> closeSettings());
+        icon(R.id.settingsInfo, Glyphs.INFO, "Thông tin ứng dụng").scale(0.6f).setOnClickListener(v -> showAbout());
 
         emptyIcon = icon(R.id.emptyIcon, Glyphs.NOTE, null);
         emptyIcon.setClickable(false);
@@ -1682,6 +1683,24 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         eqMessage.setVisibility(fallback ? View.VISIBLE : View.GONE);
         eqMessage.setText("Bài đang phát dùng bộ phát của hệ thống (máy không tự giải mã được định dạng này), "
                 + "nên chỉnh âm chưa có tác dụng với bài này.");
+    }
+
+    // ---- about ----
+
+    private void showAbout() {
+        String version = "?";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            // This app's own package is always there.
+        }
+        new CardDialog(this)
+                .icon(Glyphs.INFO)
+                .title(getString(R.string.app_name))
+                .subtitle("Phiên bản " + version)
+                .message("Trình phát nhạc cho BlackBerry 10.\nTác giả: DangDHH")
+                .primary("Đóng", null)
+                .show();
     }
 
     // ---- settings ----

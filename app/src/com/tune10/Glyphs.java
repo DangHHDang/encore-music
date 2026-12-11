@@ -10,8 +10,8 @@ final class Glyphs {
     static final int PLAY = 0, PAUSE = 1, NEXT = 2, PREV = 3, SHUFFLE = 4, REPEAT = 5, REPEAT_ONE = 6,
             SEARCH = 7, BACK = 8, CLOSE = 9, CHEVRON_DOWN = 10, QUEUE = 11, FOLDER = 12, NOTE = 13,
             PERSON = 14, REFRESH = 15, ALBUM = 16, EQ = 17, LYRICS = 18, SETTINGS = 19, HOME = 20, TIMER = 21,
-            DOWNLOAD = 22, PLUS = 23, PLAYLIST = 24, TRASH = 25, EDIT = 26;
-    private static final int COUNT = 27;
+            DOWNLOAD = 22, PLUS = 23, PLAYLIST = 24, TRASH = 25, EDIT = 26, INFO = 27;
+    private static final int COUNT = 28;
 
     private static final Path[] FILL = new Path[COUNT];
     private static final Path[] STROKE = new Path[COUNT];
@@ -190,6 +190,13 @@ final class Glyphs {
         p.moveTo(4, 20); p.lineTo(4.8f, 16); p.lineTo(16, 4.8f); p.lineTo(19.2f, 8); p.lineTo(8, 19.2f); p.close();
         p.moveTo(13.5f, 7.3f); p.lineTo(16.7f, 10.5f);
         STROKE[EDIT] = p;
+
+        // "i" in a ring.
+        p = new Path();
+        p.addCircle(12, 12, 9, Path.Direction.CW);
+        p.moveTo(12, 11); p.lineTo(12, 16.5f);
+        p.moveTo(12, 7.6f); p.lineTo(12, 7.7f);
+        STROKE[INFO] = p;
     }
 
     private Glyphs() {}
