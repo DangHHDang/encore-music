@@ -89,6 +89,9 @@ final class Library {
     private List<String> roots = Collections.emptyList();
     private boolean started, scanning, loaded, rescanPending;
     private String status = "";
+    /** When the last scan ended (elapsedRealtime), so coming back to the app does not walk the storage each time. */
+    private long scanEnded;
+    private static final long REFRESH_GAP_MS = 30_000;
 
     // Worker thread state.
     private HashMap<String, Track> known = new HashMap<>();
@@ -114,7 +117,7 @@ final class Library {
         listeners.remove(l);
     }
 
-    /** Loads the cache, shows it, then rescans the storage once per process. */
+    /** Loads the cache, shows it, then scans the storage; later changes are picked up by refresh. */
     void start() {
         if (started) return;
         started = true;
@@ -123,8 +126,18 @@ final class Library {
             overrides = UserData.get(app).overrides();
             known = db.loadAll();
             publish(known.values(), true);
-            doScan();
+            doScan(false);
         });
+    }
+
+    /**
+     * Looks for songs added or removed while the app was in the background (BB10 keeps it running, so start
+     * alone would miss them). Silent unless there are new songs to read.
+     */
+    void refresh() {
+        if (!started || scanning || SystemClock.elapsedRealtime() - scanEnded < REFRESH_GAP_MS) return;
+        scanning = true;
+        worker.post(() -> doScan(true));
     }
 
     /**
@@ -152,7 +165,7 @@ final class Library {
             return;
         }
         scanning = true;
-        worker.post(this::doScan);
+        worker.post(() -> doScan(false));
     }
 
     /** Drops one file the app deleted, without walking the whole storage again. */
@@ -372,8 +385,8 @@ final class Library {
 
     // ---- scanning (worker thread) ----
 
-    private void doScan() {
-        postStatus("Đang tìm nhạc…", true);
+    private void doScan(boolean quiet) {
+        postStatus(quiet ? "" : "Đang tìm nhạc…", true);
         List<File> rootDirs = findRoots();
         final ArrayList<String> rootNames = new ArrayList<>();
         for (File f : rootDirs) rootNames.add(prettyPath(f.getPath()));
@@ -399,6 +412,11 @@ final class Library {
         }
         ArrayList<String> removed = new ArrayList<>();
         for (String path : known.keySet()) if (!found.containsKey(path)) removed.add(path);
+        // Nothing changed: leave the lists on screen as they are.
+        if (needMeta.isEmpty() && removed.isEmpty()) {
+            postStatus("", false);
+            return;
+        }
         db.delete(removed);
         known = next;
         publish(known.values(), true);
@@ -591,6 +609,7 @@ final class Library {
         main.post(() -> {
             status = s;
             scanning = busy;
+            if (!busy) scanEnded = SystemClock.elapsedRealtime();
             for (Listener l : new ArrayList<>(listeners)) l.onScanStatus(s, busy);
             if (!busy && rescanPending) {
                 rescanPending = false;
