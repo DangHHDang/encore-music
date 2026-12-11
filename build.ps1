@@ -1,5 +1,5 @@
 # Builds EncoreMusic.apk for the BlackBerry 10 Android runtime (Android 4.3 / API 18).
-# Encore Music was called Tune10: its package (com.tune10) and signing key stay, so it installs over Tune10.
+# The user version (v1) is packaged as com.encoremusic, so it installs next to the internal build (v2, com.tune10).
 # Usage: powershell -ExecutionPolicy Bypass -File build.ps1
 $ErrorActionPreference = 'Stop'
 
@@ -12,8 +12,8 @@ $App   = "$Root\app"
 $Out   = "$Root\build"
 $Keystore = "$Root\keystore\tune10-debug.keystore"
 $KsPass = 'tune10debug'
-$VersionCode = 33
-$VersionName = '0.6.24'
+$VersionCode = 34
+$VersionName = '0.6.25'
 
 function Invoke-Tool {
     param([string]$Exe, [string[]]$ToolArgs)
@@ -30,7 +30,7 @@ New-Item -ItemType Directory -Force "$Out\gen", "$Out\classes", "$Out\dex" | Out
 Write-Host '[1/6] Compiling resources'
 Invoke-Tool "$Bt\aapt2.exe" @('compile', '--dir', "$App\res", '-o', "$Out\res.zip")
 Invoke-Tool "$Bt\aapt2.exe" @('link', '-o', "$Out\app.unaligned.apk", '-I', $AndroidJar,
-    '--manifest', "$App\AndroidManifest.xml", '--java', "$Out\gen",
+    '--manifest', "$App\AndroidManifest.xml", '--rename-manifest-package', 'com.encoremusic', '--java', "$Out\gen",
     '--min-sdk-version', '18', '--target-sdk-version', '18',
     '--version-code', "$VersionCode", '--version-name', $VersionName, "$Out\res.zip")
 
