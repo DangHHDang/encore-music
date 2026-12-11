@@ -107,7 +107,7 @@ final class Waveform {
     private final Handler main = new Handler(Looper.getMainLooper());
     /** The song being played: its waveform is wanted now. */
     private final ExecutorService worker = thread("waveform", android.os.Process.THREAD_PRIORITY_BACKGROUND);
-    /** Songs just received from the laptop, measured ahead of time on their own thread so they never delay the above. */
+    /** Songs queued by prepare(), measured ahead of time on their own thread so they never delay the above. */
     private final ExecutorService ahead = thread("waveform-ahead", android.os.Process.THREAD_PRIORITY_LOWEST);
 
     private static ExecutorService thread(final String name, final int priority) {
@@ -213,8 +213,7 @@ final class Waveform {
     }
 
     /**
-     * Cache key from the canonical path, size and date: BB10 shows the same file under more than one path, and
-     * the copy laptop sync wrote must match the library's path for the same file.
+     * Cache key from the canonical path, size and date: BB10 shows the same file under more than one path.
      */
     private static String key(String path) {
         File f = new File(path);

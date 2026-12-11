@@ -42,7 +42,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
 
     private static final int TAB_HOME = 0, TAB_SONGS = 1, TAB_ALBUMS = 2, TAB_ARTISTS = 3, TAB_FOLDERS = 4;
     private static final String[] TAB_NAMES = {"Trang chủ", "Bài hát", "Album", "Nghệ sĩ", "Thư mục"};
-    private static final int ACT_SHUFFLE_ALL = 1, ACT_RESCAN = 2, ACT_SYNC = 3, ACT_SLEEP = 4, ACT_NEW_PLAYLIST = 5,
+    private static final int ACT_SHUFFLE_ALL = 1, ACT_RESCAN = 2, ACT_SLEEP = 4, ACT_NEW_PLAYLIST = 5,
             ACT_SAVE_QUEUE = 6;
     private static final long SEEK_STEP_MS = 10_000;
     private static final int HOME_SECTION_SIZE = 8;
@@ -89,7 +89,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private PlayerService svc;
     private boolean bound, npOpen, searchMode, pendingOpenNp, manualRescan;
     private int tab = TAB_HOME;
-    private LaptopSync sync;
     private String lastSleepStatus = "";
     private Page root;
     private final ArrayList<Page> stack = new ArrayList<>();
@@ -219,8 +218,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (svc != null) svc.removeListener(this);
         if (bound) unbindService(connection);
         if (accentAnim != null) accentAnim.cancel();
-        // A download thread would otherwise keep this activity alive and try to show dialogs on it.
-        if (sync != null) sync.cancel();
         ui.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
@@ -582,7 +579,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (!all.isEmpty()) {
             p.rows.add(action(ACT_SHUFFLE_ALL, Glyphs.SHUFFLE, "Phát ngẫu nhiên", Ui.count(all.size(), "bài hát")));
         }
-        p.rows.add(action(ACT_SYNC, Glyphs.DOWNLOAD, "Nhận nhạc từ laptop", "Chép nhạc qua cáp USB"));
         lastSleepStatus = sleepStatus();
         p.rows.add(action(ACT_SLEEP, Glyphs.TIMER, "Hẹn giờ tắt nhạc", lastSleepStatus));
 
@@ -855,9 +851,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             case ACT_RESCAN:
                 rescan();
                 break;
-            case ACT_SYNC:
-                startSync(null);
-                break;
             case ACT_SLEEP:
                 showSleepDialog();
                 break;
@@ -1071,80 +1064,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         SleepTimerDialog.show(this, svc, message -> {
             toast(message);
             if (tab == TAB_HOME && stack.isEmpty() && !searchMode) refreshRoot();
-        });
-    }
-
-    // ---- laptop sync ----
-
-    private void startSync(String host) {
-        if (sync != null) return;
-        final android.content.SharedPreferences prefs = getSharedPreferences("sync", MODE_PRIVATE);
-        final CardDialog progress = new CardDialog(this)
-                .icon(Glyphs.DOWNLOAD)
-                .title("Nhận nhạc từ laptop")
-                .subtitle("Đang tìm laptop…")
-                .cancelable(false);
-        final CardDialog.Progress bar = progress.progress();
-        progress.button("Hủy", () -> {
-            if (sync != null) sync.cancel();
-        }).show();
-        sync = new LaptopSync();
-        java.util.HashMap<String, String> have = new java.util.HashMap<>();
-        for (Track t : lib.tracks()) have.put(LaptopSync.haveKey(t.fileName()), t.path);
-        sync.start(host != null ? host : prefs.getString("host", null), have, new LaptopSync.Listener() {
-            @Override
-            public void onStatus(String text) {
-                progress.setSubtitle(text);
-            }
-
-            @Override
-            public void onFound(String found) {
-                prefs.edit().putString("host", found).apply();
-                progress.setSubtitle("Đã kết nối " + found);
-            }
-
-            @Override
-            public void onProgress(int index, int total, String name, int percent) {
-                progress.setSubtitle("Đang tải " + (index + 1) + "/" + total + " · " + percent + "%");
-                progress.setMessage(name);
-                bar.setFraction((index + percent / 100f) / Math.max(1, total));
-            }
-
-            @Override
-            public void onSaved(String path) {
-                // The waveform is measured now, in the background, so it shows at once when the song is played.
-                if (!path.toLowerCase().endsWith(".lrc")) {
-                    Waveform.get(MainActivity.this).prepare(Collections.singletonList(path));
-                    return;
-                }
-                // "No lyrics" may be remembered for this song; read again, and show them now if it is playing.
-                Lyrics.forgetAll();
-                Track playing = svc == null ? null : lib.resolve(svc.current());
-                if (playing != null) loadLyrics(playing);
-            }
-
-            @Override
-            public void onDone(int downloaded, int skipped, String error, boolean notFound) {
-                sync = null;
-                if (isFinishing() || isDestroyed()) return; // its windows are gone: nothing to show on
-                progress.dismiss();
-                if (notFound) {
-                    new CardDialog(MainActivity.this)
-                            .dangerIcon(Glyphs.CLOSE)
-                            .title("Không tìm thấy laptop")
-                            .message(error + "\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x).")
-                            .cancel("Đóng")
-                            .primary("Nhập địa chỉ", () -> prompt(Glyphs.DOWNLOAD, "Địa chỉ laptop",
-                                    prefs.getString("host", "169.254."), "169.254.x.x", "Kết nối",
-                                    MainActivity.this::startSync))
-                            .show();
-                    return;
-                }
-                String summary = downloaded > 0 ? "Đã nhận " + downloaded + " file" : "Không có file mới";
-                if (skipped > 0) summary += " · bỏ qua " + skipped + " file đã có";
-                toast(error == null ? summary : error + (downloaded > 0 ? "\n" + summary : ""));
-                if (downloaded > 0) rescan();
-            }
         });
     }
 

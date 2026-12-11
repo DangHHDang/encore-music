@@ -460,7 +460,7 @@ final class Library {
      * BB10 shows the same storage under two roots (/mnt/sdcard and /accounts/1000/shared) through mounts that
      * getCanonicalPath cannot see through, so the same file turns up twice. Such twins share name, size and
      * modification time; only the first is kept, and roots are walked in order so that is the copy under the
-     * storage directory Android reports (where laptop sync writes).
+     * storage directory Android reports.
      */
     private static HashMap<String, long[]> walk(List<File> roots) {
         HashMap<String, long[]> found = new HashMap<>();
