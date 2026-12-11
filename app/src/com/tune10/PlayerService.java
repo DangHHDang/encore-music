@@ -132,6 +132,7 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
     @Override
     public void onCreate() {
         super.onCreate();
+        Settings.applyLanguage(this);
         audio = (AudioManager) getSystemService(AUDIO_SERVICE);
         wakeLock = ((PowerManager) getSystemService(POWER_SERVICE))
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tune10:playback");
@@ -701,7 +702,7 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
     private void onPlaybackError() {
         releaseBackend();
         Track t = current();
-        lastError = "Không phát được: " + (t == null ? "?" : t.fileName());
+        lastError = L.t("Không phát được: ", "Cannot play:") + (t == null ? "?" : t.fileName());
         consecutiveErrors++;
         if (consecutiveErrors < Math.min(order.size(), 8)) {
             handler.post(() -> advance(false));
@@ -772,6 +773,11 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
     private PendingIntent serviceIntent(String action, int requestCode) {
         Intent i = new Intent(this, PlayerService.class).setAction(action);
         return PendingIntent.getService(this, requestCode, i, PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** The notification shows the artist, or "unknown artist" in the chosen language. */
+    void languageChanged() {
+        if (current() != null) updateNotification();
     }
 
     private void updateNotification() {

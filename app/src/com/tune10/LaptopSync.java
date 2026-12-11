@@ -84,7 +84,7 @@ final class LaptopSync {
             sync(preferredHost, have, l);
         } catch (RuntimeException e) {
             // A malformed list line or the like: a plain thread's exception would end the whole app.
-            done(l, 0, 0, "Lỗi khi nhận nhạc: " + e, false);
+            done(l, 0, 0, L.t("Lỗi khi nhận nhạc: ", "Error while receiving music:") + e, false);
         }
     }
 
@@ -94,14 +94,14 @@ final class LaptopSync {
             File f = new File(path);
             if (f.getParentFile() != null) songDirs.put(stem(f.getName()), f.getParentFile());
         }
-        status(l, "Đang tìm laptop qua cáp USB…");
+        status(l, L.t("Đang tìm laptop qua cáp USB…", "Looking for the laptop over USB…"));
         String host = findServer(preferredHost);
         if (cancelled) {
-            done(l, 0, 0, "Đã hủy.", false);
+            done(l, 0, 0, L.t("Đã hủy.", "Cancelled."), false);
             return;
         }
         if (host == null) {
-            done(l, 0, 0, "Không tìm thấy laptop. Kiểm tra cáp USB và máy chủ trên laptop (start-server.ps1).",
+            done(l, 0, 0, L.t("Không tìm thấy laptop. Kiểm tra cáp USB và máy chủ trên laptop (start-server.ps1).", "Laptop not found. Check the USB cable and the server on the laptop (start-server.ps1)."),
                     true);
             return;
         }
@@ -112,7 +112,7 @@ final class LaptopSync {
         try {
             entries = list(host);
         } catch (IOException e) {
-            done(l, 0, 0, "Không đọc được danh sách nhạc từ laptop: " + e.getMessage(), false);
+            done(l, 0, 0, L.t("Không đọc được danh sách nhạc từ laptop: ", "Cannot read the music list from the laptop:") + e.getMessage(), false);
             return;
         }
         File dir = musicDir();
@@ -138,11 +138,11 @@ final class LaptopSync {
                 main.post(() -> l.onSaved(saved));
             } catch (IOException e) {
                 if (cancelled) break;
-                done(l, downloaded, skipped, "Lỗi khi tải " + dest.getName() + ": " + e.getMessage(), false);
+                done(l, downloaded, skipped, L.t("Lỗi khi tải ", "Error downloading") + dest.getName() + ": " + e.getMessage(), false);
                 return;
             }
         }
-        done(l, downloaded, skipped, cancelled ? "Đã hủy." : null, false);
+        done(l, downloaded, skipped, cancelled ? L.t("Đã hủy.", "Cancelled.") : null, false);
     }
 
     /** The music folder BB10 shows in its own Music app; created if missing. */
@@ -229,7 +229,7 @@ final class LaptopSync {
             if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
             File parent = dest.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                throw new IOException("không tạo được thư mục " + parent.getName());
+                throw new IOException(L.t("không tạo được thư mục ", "cannot create the folder") + parent.getName());
             }
             InputStream in = c.getInputStream();
             OutputStream out = new FileOutputStream(part);
@@ -251,8 +251,8 @@ final class LaptopSync {
                 out.close();
                 in.close();
             }
-            if (dest.exists() && !dest.delete()) throw new IOException("không ghi đè được file cũ");
-            if (!part.renameTo(dest)) throw new IOException("không lưu được file");
+            if (dest.exists() && !dest.delete()) throw new IOException(L.t("không ghi đè được file cũ", "cannot replace the old file"));
+            if (!part.renameTo(dest)) throw new IOException(L.t("không lưu được file", "cannot save the file"));
         } finally {
             c.disconnect();
             if (part.exists()) part.delete();

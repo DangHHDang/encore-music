@@ -33,7 +33,7 @@ final class Track {
     }
 
     String artistOrUnknown() {
-        return isBlank(artist) ? "Không rõ nghệ sĩ" : artist;
+        return isBlank(artist) ? L.t("Không rõ nghệ sĩ", "Unknown artist") : artist;
     }
 
     String albumOrFolder() {

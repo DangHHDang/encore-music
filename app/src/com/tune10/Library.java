@@ -247,11 +247,11 @@ final class Library {
     }
 
     static String prettyPath(String path) {
-        if (path.startsWith(SD_CARD)) return "Thẻ nhớ" + path.substring(SD_CARD.length());
-        if (path.startsWith("/accounts/1000/removable/sdcard")) return "Thẻ nhớ" + path.substring(31);
+        if (path.startsWith(SD_CARD)) return L.t("Thẻ nhớ", "SD card") + path.substring(SD_CARD.length());
+        if (path.startsWith("/accounts/1000/removable/sdcard")) return L.t("Thẻ nhớ", "SD card") + path.substring(31);
         String internal = Environment.getExternalStorageDirectory().getPath();
-        if (path.startsWith(internal)) return "Bộ nhớ máy" + path.substring(internal.length());
-        if (path.startsWith("/accounts/1000/shared")) return "Bộ nhớ máy" + path.substring(21);
+        if (path.startsWith(internal)) return L.t("Bộ nhớ máy", "Phone storage") + path.substring(internal.length());
+        if (path.startsWith("/accounts/1000/shared")) return L.t("Bộ nhớ máy", "Phone storage") + path.substring(21);
         return path;
     }
 
@@ -294,7 +294,7 @@ final class Library {
             Collections.sort(g.tracks, ALBUM_ORDER);
             LinkedHashSet<String> names = new LinkedHashSet<>();
             for (Track t : g.tracks) names.add(t.artistOrUnknown());
-            String who = names.size() == 1 ? names.iterator().next() : "Nhiều nghệ sĩ";
+            String who = names.size() == 1 ? names.iterator().next() : L.t("Nhiều nghệ sĩ", "Various artists");
             g.subtitle = who + " · " + Ui.count(g.tracks.size(), "bài");
         }
         return sortGroups(map.values(), keys);
@@ -373,7 +373,7 @@ final class Library {
     // ---- scanning (worker thread) ----
 
     private void doScan() {
-        postStatus("Đang tìm nhạc…", true);
+        postStatus(L.t("Đang tìm nhạc…", "Looking for music…"), true);
         List<File> rootDirs = findRoots();
         final ArrayList<String> rootNames = new ArrayList<>();
         for (File f : rootDirs) rootNames.add(prettyPath(f.getPath()));
@@ -415,7 +415,7 @@ final class Library {
                 db.write(batch);
                 batch.clear();
                 publish(known.values(), false);
-                postStatus("Đang đọc thông tin bài hát " + (i + 1) + "/" + needMeta.size() + "…", true);
+                postStatus(L.t("Đang đọc thông tin bài hát ", "Reading song info") + (i + 1) + "/" + needMeta.size() + "…", true);
                 lastPublish = now;
             }
         }

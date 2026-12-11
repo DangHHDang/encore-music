@@ -7,6 +7,8 @@ final class Settings {
     static final int NP_CLASSIC = 0, NP_FULL_ART = 1, NP_VINYL = 2;
     static final int ACCENT_FROM_ART = -1;
 
+    /** 0 Vietnamese, 1 English. */
+    int language;
     int theme = Ui.THEME_DARK;
     /** ACCENT_FROM_ART, or an index into Ui.ACCENTS. */
     int accent = ACCENT_FROM_ART;
@@ -32,9 +34,14 @@ final class Settings {
         return prefs(c).getBoolean("evenVolume", true);
     }
 
+    static void applyLanguage(Context c) {
+        L.ja = prefs(c).getInt("language", 0) == 1;
+    }
+
     static Settings load(Context c) {
         SharedPreferences p = prefs(c);
         Settings s = new Settings();
+        s.language = clamp(p.getInt("language", 0), 0, 1);
         s.theme = clamp(p.getInt("theme", s.theme), 0, 2);
         s.accent = clamp(p.getInt("accent", s.accent), ACCENT_FROM_ART, Ui.ACCENTS.length - 1);
         s.npStyle = clamp(p.getInt("npStyle", s.npStyle), 0, 2);
@@ -48,6 +55,7 @@ final class Settings {
 
     void save(Context c) {
         prefs(c).edit()
+                .putInt("language", language)
                 .putInt("theme", theme)
                 .putInt("accent", accent)
                 .putInt("npStyle", npStyle)
