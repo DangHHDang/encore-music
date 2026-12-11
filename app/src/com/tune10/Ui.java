@@ -115,6 +115,9 @@ final class Ui {
     }
 
     static String count(int n, String unit) {
+        if (L.en) {
+            return n + (unit.equals("album") ? " album" : " song") + (n == 1 ? "" : "s");
+        }
         return n + " " + unit;
     }
 

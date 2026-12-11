@@ -16,8 +16,10 @@ final class AudioFx {
     final int bands;
     final short minLevel, maxLevel; // millibels, ±12 dB
     final int[] centerHz = {60, 230, 910, 3600, 14000};
-    final String[] presetNames = {"Phẳng", "Pop", "Rock", "Jazz", "Cổ điển", "Dance", "Hip Hop", "Metal",
-            "Dân gian", "Giọng hát"};
+    String[] presetNames() {
+        return new String[] {L.t("Phẳng", "Flat"), "Pop", "Rock", "Jazz", L.t("Cổ điển", "Classic"), "Dance", "Hip Hop", "Metal",
+            L.t("Dân gian", "Folk"), L.t("Giọng hát", "Vocal")};
+    }
     private static final short[][] PRESETS = {
             {0, 0, 0, 0, 0},
             {-100, 200, 500, 100, -200},
