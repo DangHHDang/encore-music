@@ -77,6 +77,11 @@ final class Lyrics {
         });
     }
 
+    /** Forgets every song's lyrics, found or not: called when an .lrc file arrives, so it is read next time. */
+    static void forgetAll() {
+        CACHE.clear();
+    }
+
     /** Index of the line playing at ms, or -1 before the first line. */
     int lineAt(long ms) {
         int lo = 0, hi = times.length - 1, ans = -1;

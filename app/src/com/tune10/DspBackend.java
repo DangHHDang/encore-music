@@ -22,6 +22,11 @@ import java.nio.ByteOrder;
 final class DspBackend implements Backend, Runnable {
     private static final long TIMEOUT_US = 10_000;
     private static final long STOP = -2;
+    /** Time constant of the glide to a new loudness gain, so a late measurement eases in. */
+    private static final float GAIN_GLIDE_S = 1.2f;
+    /** Highest sample a boosted song may reach (about -0.5 dBFS), and how fast the limiter lets go. */
+    private static final float CEILING = 30900f;
+    private static final float LIMIT_RELEASE_S = 0.25f;
 
     private final String path;
     private final AudioFx.Processor fx;
@@ -35,11 +40,19 @@ final class DspBackend implements Backend, Runnable {
     private AudioTrack track;
 
     private volatile long baseUs;
+    /**
+     * A seek the audio thread has taken up but not finished (the extractor is still seeking): position()
+     * reports it, so the seek bar doesn't flash back to the old spot for that moment.
+     */
+    private volatile long seekingUs = -1;
     private volatile int rate = 44100;
     private volatile long durationUs;
     private volatile float volume = 1f;
+    private volatile float targetGain = 1f;
 
     // Audio thread only.
+    /** The gain applied now (NaN before the first buffer) and the limiter's reduction (1 = none). */
+    private float gain = Float.NaN, limit = 1f;
     private int srcChannels = 2, outChannels = 2;
     private long framesWritten;
     private short[] pcm = new short[0];
@@ -97,6 +110,8 @@ final class DspBackend implements Backend, Runnable {
             if (seekToUs >= 0) return seekToUs / 1000;
             t = track;
         }
+        long seeking = seekingUs;
+        if (seeking >= 0) return seeking / 1000;
         long head = 0;
         if (t != null) {
             try {
@@ -119,6 +134,11 @@ final class DspBackend implements Backend, Runnable {
         synchronized (lock) {
             if (track != null) track.setStereoVolume(v, v);
         }
+    }
+
+    @Override
+    public void setGain(float g) {
+        targetGain = g;
     }
 
     @Override
@@ -291,6 +311,7 @@ final class DspBackend implements Backend, Runnable {
             if (stopRequested) return STOP;
             long s = seekToUs;
             seekToUs = -1;
+            if (s >= 0) seekingUs = s; // cleared by openTrack once the new position is in place
             return s;
         }
     }
@@ -337,6 +358,7 @@ final class DspBackend implements Backend, Runnable {
             }
             samples = frames * 2;
         }
+        applyGain(samples);
         fx.process(pcm, samples, outChannels, rate);
         int off = 0;
         while (off < samples) {
@@ -347,10 +369,50 @@ final class DspBackend implements Backend, Runnable {
             }
             int w = t.write(pcm, off, samples - off);
             if (w < 0) throw new IllegalStateException("AudioTrack.write " + w);
-            if (w == 0) Thread.sleep(5);
+            if (w == 0) {
+                // A full buffer on a paused track: sleep until start, seek or release wakes us, not in a 5 ms loop.
+                synchronized (lock) {
+                    lock.wait(playing ? 5 : 500);
+                }
+            }
             off += w;
             framesWritten += w / outChannels;
         }
+    }
+
+    /**
+     * Scales the buffer by the loudness gain, gliding towards a new one. A boost can push peaks past full
+     * scale, so a peak limiter (instant attack, quick release) holds them under CEILING instead of clipping.
+     */
+    private void applyGain(int samples) {
+        float target = targetGain;
+        if (Float.isNaN(gain)) gain = target; // nothing heard yet: start at the right level
+        if (gain == 1f && target == 1f && limit == 1f) return;
+        int ch = outChannels;
+        float glide = 1f / (rate * GAIN_GLIDE_S);
+        float release = 1f / (rate * LIMIT_RELEASE_S);
+        float g = gain, lim = limit;
+        for (int i = 0; i + ch <= samples; i += ch) {
+            if (g != target) {
+                g += (target - g) * glide;
+                if (Math.abs(target - g) < 1e-4f) g = target;
+            }
+            float peak = 0;
+            for (int c = 0; c < ch; c++) peak = Math.max(peak, Math.abs(pcm[i + c] * g));
+            if (peak * lim > CEILING) {
+                lim = CEILING / peak;
+            } else if (lim < 1f) {
+                lim += (1f - lim) * release;
+                if (lim > 0.9999f) lim = 1f;
+            }
+            float k = g * lim;
+            for (int c = 0; c < ch; c++) {
+                float v = pcm[i + c] * k;
+                pcm[i + c] = (short) (v > 32767f ? 32767 : v < -32768f ? -32768 : v);
+            }
+        }
+        gain = g;
+        limit = lim;
     }
 
     /**
@@ -369,8 +431,9 @@ final class DspBackend implements Backend, Runnable {
             t.release();
             throw new IllegalStateException("AudioTrack not initialized");
         }
-        t.setStereoVolume(volume, volume);
         synchronized (lock) {
+            // Under the lock, so a setVolume() racing with this can't leave the new track at the old volume.
+            t.setStereoVolume(volume, volume);
             AudioTrack old = track;
             if (old != null) {
                 if (startUs < 0) {
@@ -385,6 +448,7 @@ final class DspBackend implements Backend, Runnable {
             framesWritten = 0;
             lastHead = -1;
             if (playing) t.play();
+            if (startUs >= 0) seekingUs = -1;
         }
         fx.reset();
     }

@@ -1,4 +1,4 @@
-﻿# Serves Tune10.apk and the to_phone folder to the BlackBerry over the USB cable.
+﻿# Serves EncoreMusic.apk and the to_phone folder to the BlackBerry over the USB cable.
 # The phone gives the laptop a new 169.254.x.x address on each connection, so this looks it up every time.
 # Usage: powershell -ExecutionPolicy Bypass -File start-server.ps1
 $ErrorActionPreference = 'Stop'
@@ -23,4 +23,4 @@ Write-Host "Trên BlackBerry, mở trình duyệt vào:  http://${ip}:8000"
 Write-Host "Chép nhạc cần chuyển vào:            $PSScriptRoot\to_phone"
 Write-Host 'Bấm Ctrl+C để dừng.'
 Write-Host ''
-& python -I -u "$PSScriptRoot\tools\serve.py" $ip 8000 "$PSScriptRoot\build\Tune10.apk" "$PSScriptRoot\to_phone"
+& python -I -u "$PSScriptRoot\tools\serve.py" $ip 8000 "$PSScriptRoot\build\EncoreMusic.apk" "$PSScriptRoot\to_phone"

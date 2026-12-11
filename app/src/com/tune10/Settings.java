@@ -19,11 +19,17 @@ final class Settings {
     /** Index into CROSSFADE_SECONDS. */
     int crossfade;
     static final int[] CROSSFADE_SECONDS = {0, 3, 6, 10};
+    /** Every song brought to the same loudness (PlayerService.gainFor). */
+    boolean evenVolume = true;
 
     /** Read by the player service, which has no Settings instance of its own. */
     static long crossfadeMs(Context c) {
         int i = clamp(prefs(c).getInt("crossfade", 0), 0, CROSSFADE_SECONDS.length - 1);
         return CROSSFADE_SECONDS[i] * 1000L;
+    }
+
+    static boolean evenVolume(Context c) {
+        return prefs(c).getBoolean("evenVolume", true);
     }
 
     static Settings load(Context c) {
@@ -35,7 +41,9 @@ final class Settings {
         s.textSize = clamp(p.getInt("textSize", s.textSize), 0, 2);
         s.density = clamp(p.getInt("density", s.density), 0, 2);
         s.lyrics = p.getBoolean("lyrics", false);
-        s.crossfade = clamp(p.getInt("crossfade", 0), 0, CROSSFADE_SECONDS.length - 1);        return s;
+        s.crossfade = clamp(p.getInt("crossfade", 0), 0, CROSSFADE_SECONDS.length - 1);
+        s.evenVolume = p.getBoolean("evenVolume", true);
+        return s;
     }
 
     void save(Context c) {
@@ -46,7 +54,9 @@ final class Settings {
                 .putInt("textSize", textSize)
                 .putInt("density", density)
                 .putBoolean("lyrics", lyrics)
-                .putInt("crossfade", crossfade)                .apply();
+                .putInt("crossfade", crossfade)
+                .putBoolean("evenVolume", evenVolume)
+                .apply();
     }
 
     float textScale() {

@@ -4,3 +4,4 @@ keystore/
 # Music and wallpapers waiting to go to the phone.
 to_phone/
 *.args
+__pycache__/

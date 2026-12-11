@@ -1,4 +1,5 @@
-# Builds Tune10.apk for the BlackBerry 10 Android runtime (Android 4.3 / API 18).
+# Builds EncoreMusic.apk for the BlackBerry 10 Android runtime (Android 4.3 / API 18).
+# Encore Music was called Tune10: its package (com.tune10) and signing key stay, so it installs over Tune10.
 # Usage: powershell -ExecutionPolicy Bypass -File build.ps1
 $ErrorActionPreference = 'Stop'
 
@@ -11,8 +12,8 @@ $App   = "$Root\app"
 $Out   = "$Root\build"
 $Keystore = "$Root\keystore\tune10-debug.keystore"
 $KsPass = 'tune10debug'
-$VersionCode = 12
-$VersionName = '0.6.3'
+$VersionCode = 31
+$VersionName = '0.6.22'
 
 function Invoke-Tool {
     param([string]$Exe, [string[]]$ToolArgs)
@@ -64,10 +65,10 @@ if (-not (Test-Path $Keystore)) {
 # --min-sdk-version 17 forces SHA-1 JAR (v1) signatures, the scheme the BB10 runtime is sure to verify.
 Invoke-Tool $java @('-jar', "$Bt\lib\apksigner.jar", 'sign', '--ks', $Keystore, '--ks-pass', "pass:$KsPass",
     '--ks-key-alias', 'tune10', '--min-sdk-version', '17', '--v1-signing-enabled', 'true',
-    '--v2-signing-enabled', 'true', '--out', "$Out\Tune10.apk", "$Out\app.aligned.apk")
+    '--v2-signing-enabled', 'true', '--out', "$Out\EncoreMusic.apk", "$Out\app.aligned.apk")
 
 Write-Host '[6/6] Verifying'
-Invoke-Tool $java @('-jar', "$Bt\lib\apksigner.jar", 'verify', '--min-sdk-version', '17', "$Out\Tune10.apk")
+Invoke-Tool $java @('-jar', "$Bt\lib\apksigner.jar", 'verify', '--min-sdk-version', '17', "$Out\EncoreMusic.apk")
 
-$apk = Get-Item "$Out\Tune10.apk"
+$apk = Get-Item "$Out\EncoreMusic.apk"
 Write-Host ("Done: {0} ({1:N0} KB)" -f $apk.FullName, ($apk.Length / 1KB))

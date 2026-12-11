@@ -1,6 +1,10 @@
 """Draws 720x720 wallpapers for the BlackBerry Classic's square screen, in Tune10's colours.
 
     python make_wallpapers.py <output folder> [preview.png]
+    python make_wallpapers.py --cover <default_cover.jpg>
+
+--cover draws the app's default song cover instead: Aurora with the waveform on the exact centre, since the
+cover spins on the now-playing record. The wallpaper keeps it lower, clear of the lock screen clock.
 """
 import colorsys
 import math
@@ -10,8 +14,6 @@ import sys
 from PIL import Image, ImageDraw, ImageFilter
 
 SIZE = 720
-out_dir = sys.argv[1]
-os.makedirs(out_dir, exist_ok=True)
 
 
 def blobs(base, spots, blur):
@@ -52,15 +54,28 @@ def ring(d, cx, cy, r, width, hue_from, hue_to, alpha=255, steps=180):
         d.arc((cx - r, cy - r, cx + r, cy + r), a0, a0 + 360 / steps + 0.8, fill=rgb + (alpha,), width=width)
 
 
-# 1. Aurora: the icon's purple/blue/magenta light on deep navy, with a faint waveform.
-img = blobs((11, 13, 26), [
-    (120, 140, 260, (123, 47, 247), 230),
-    (640, 300, 240, (30, 107, 255), 210),
-    (300, 700, 260, (255, 60, 172), 170),
-    (700, 720, 160, (43, 217, 160), 90),
-], blur=110)
-overlay(img, lambda d: waveform(d, 400, (255, 255, 255), 38))
-img.save(os.path.join(out_dir, 'Tune10 Aurora.png'))
+def aurora(wave_cy):
+    """The icon's purple/blue/magenta light on deep navy, with a faint waveform centred at height wave_cy."""
+    img = blobs((11, 13, 26), [
+        (120, 140, 260, (123, 47, 247), 230),
+        (640, 300, 240, (30, 107, 255), 210),
+        (300, 700, 260, (255, 60, 172), 170),
+        (700, 720, 160, (43, 217, 160), 90),
+    ], blur=110)
+    overlay(img, lambda d: waveform(d, wave_cy, (255, 255, 255), 38))
+    return img
+
+
+if sys.argv[1] == '--cover':
+    aurora(SIZE / 2).save(sys.argv[2], 'JPEG', quality=90, optimize=True, subsampling=0)
+    print('ok')
+    sys.exit()
+
+out_dir = sys.argv[1]
+os.makedirs(out_dir, exist_ok=True)
+
+# 1. Aurora.
+aurora(400).save(os.path.join(out_dir, 'Tune10 Aurora.png'))
 
 # 2. Midnight: near-black with a teal glow and the grooves of a record.
 img = blobs((14, 16, 20), [(90, 650, 300, (43, 217, 160), 120), (700, 60, 220, (76, 154, 255), 70)], blur=120)

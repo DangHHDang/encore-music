@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Tune10</string>
+    <string name="app_name">Encore Music</string>
 
     <color name="bg">#FF0E1014</color>
     <color name="text">#FFF2F3F5</color>

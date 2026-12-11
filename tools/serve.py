@@ -1,17 +1,23 @@
-"""Serves Tune10.apk and a transfer folder to the BlackBerry over the USB link.
+"""Serves EncoreMusic.apk and a transfer folder to the BlackBerry over the USB link.
 
-    python serve.py <host> <port> <Tune10.apk> <transfer folder>
+    python serve.py <host> <port> <EncoreMusic.apk> <transfer folder>
 
 GET /                  page to download the APK, music, lyrics and wallpapers in the browser
 GET /api/list          "size<TAB>path" per line: the music and .lrc files, for the app's bulk download
 GET /music/<path>      one file from the transfer folder
 Only files found by walking the transfer folder are served; request paths are never joined onto disk paths.
+Before music is listed or sent, NhacCuaTui's branding is removed from the MP3s in place (see nct_clean.py).
 """
 import html
 import http.server
 import os
 import sys
+import threading
 import urllib.parse
+
+# python -I leaves the script's folder off sys.path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nct_clean  # noqa: E402
 
 host, port, apk, media_dir = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 MUSIC = ('.mp3', '.m4a', '.m4b', '.aac', '.flac', '.ogg', '.oga', '.wav', '.lrc')
@@ -33,6 +39,27 @@ def files(exts):
     return dict(sorted(out.items()))
 
 
+_clean_lock = threading.Lock()
+_checked = {}  # path -> (mtime, size) when it was last found clean, so unchanged files are not read again
+
+
+def clean_music():
+    """Removes NhacCuaTui's album, comment, copyright and stock logo from the MP3s in the transfer folder."""
+    with _clean_lock:
+        for full in files(('.mp3',)).values():
+            st = os.stat(full)
+            if _checked.get(full) == (st.st_mtime_ns, st.st_size):
+                continue
+            try:
+                removed = nct_clean.clean(full)
+                if removed:
+                    print('NhacCuaTui: đã dọn %s (%s)' % (os.path.basename(full), ', '.join(removed)), flush=True)
+            except OSError as e:
+                print('NhacCuaTui: %s: %s' % (os.path.basename(full), e), flush=True)
+            st = os.stat(full)
+            _checked[full] = (st.st_mtime_ns, st.st_size)
+
+
 def items(entries):
     return ''.join(
         '<li><a href="/music/%s">%s</a> <small>%.1f MB</small></li>'
@@ -48,11 +75,11 @@ def page():
     image_html = ('<h3>Hình nền (%d)</h3><p><small>Tải về, mở trong Pictures rồi đặt làm hình nền.</small></p>'
                   '<ul>%s</ul>' % (len(images), items(images))) if images else ''
     return ('<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width">'
-            '<title>Tune10</title><style>body{background:#0e1014;color:#f2f3f5;font-family:sans-serif;padding:12px}'
+            '<title>Encore Music</title><style>body{background:#0e1014;color:#f2f3f5;font-family:sans-serif;padding:12px}'
             'a{color:#2bd9a0}li{margin:12px 0}small{color:#98a0ac}.btn{display:inline-block;padding:12px 22px;'
             'background:#2bd9a0;color:#0e1014;border-radius:22px;font-weight:bold;text-decoration:none}</style>'
-            '</head><body><h2>Tune10</h2><p><a class="btn" href="/%s">Tải Tune10.apk</a></p>'
-            '<h3>Nhạc từ laptop (%d)</h3><p><small>Nhanh hơn: trong Tune10, mở Trang chủ, bấm '
+            '</head><body><h2>Encore Music</h2><p><a class="btn" href="/%s">Tải Encore Music</a></p>'
+            '<h3>Nhạc từ laptop (%d)</h3><p><small>Nhanh hơn: trong Encore Music, mở Trang chủ, bấm '
             '“Nhận nhạc từ laptop” để tải tất cả một lần.</small></p><ul>%s</ul>%s</body></html>'
             % (apk_name, len(music), music_html, image_html)).encode('utf-8')
 
@@ -63,11 +90,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == '/' + apk_name:
             self.send_bytes(open(apk, 'rb').read(), 'application/vnd.android.package-archive', apk_name)
         elif path in ('/', '/index.html'):
+            clean_music()
             self.send_bytes(page(), 'text/html; charset=utf-8')
         elif path == '/api/list':
-            body = ''.join('%d\t%s\n' % (os.path.getsize(full), rel) for rel, full in files(MUSIC).items())
+            clean_music()
+            body =''.join('%d\t%s\n' % (os.path.getsize(full), rel) for rel, full in files(MUSIC).items())
             self.send_bytes(body.encode('utf-8'), 'text/plain; charset=utf-8')
         elif path.startswith('/music/'):
+            clean_music()
             served = files(MUSIC + IMAGES)
             rel = path[len('/music/'):]
             if rel not in served:

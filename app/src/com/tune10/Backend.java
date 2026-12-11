@@ -27,6 +27,12 @@ interface Backend {
 
     void setVolume(float v);
 
+    /**
+     * Evens this song's loudness out with the others: a linear factor on top of the volume. Before the song is
+     * heard it applies at once; while playing it glides there, so a measurement that arrives late is no jolt.
+     */
+    void setGain(float gain);
+
     void release();
 
     /** Whether the equalizer is applied to this playback. */

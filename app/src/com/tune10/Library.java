@@ -43,6 +43,8 @@ final class Library {
         final String key;
         String title;
         String subtitle;
+        /** The title folded for search (Track.fold), set when the group is built. */
+        String folded;
         final ArrayList<Track> tracks = new ArrayList<>();
 
         Group(int kind, String key, String title) {
@@ -76,19 +78,22 @@ final class Library {
     private final Handler worker;
     private final Db db;
     private final ArrayList<Listener> listeners = new ArrayList<>();
-    private final Collator collator = Collator.getInstance(new Locale("vi", "VN"));
 
     // Main thread state.
     private List<Track> tracks = Collections.emptyList();
     private final HashMap<String, Track> byPath = new HashMap<>();
-    private List<Group> albums, artists, folders;
+    // Built on the worker with each published track list, so the main thread only swaps them in.
+    private List<Group> albums = Collections.emptyList(), artists = albums, folders = albums;
+    private List<Track> recent = Collections.emptyList();
+    private static final int RECENT_KEPT = 50;
     private List<String> roots = Collections.emptyList();
-    private boolean started, scanning, loaded;
+    private boolean started, scanning, loaded, rescanPending;
     private String status = "";
 
     // Worker thread state.
     private HashMap<String, Track> known = new HashMap<>();
-    private Map<String, String[]> overrides = new HashMap<>();
+    /** Written on the main thread (reloadOverrides) or the worker (start), read by publish on the worker. */
+    private volatile Map<String, String[]> overrides = new HashMap<>();
     private final Context app;
     private final Collator workerCollator = Collator.getInstance(new Locale("vi", "VN"));
 
@@ -98,7 +103,6 @@ final class Library {
         t.start();
         worker = new Handler(t.getLooper());
         db = new Db(app);
-        collator.setStrength(Collator.SECONDARY);
         workerCollator.setStrength(Collator.SECONDARY);
     }
 
@@ -123,29 +127,41 @@ final class Library {
         });
     }
 
-    /** Re-reads the user's edited song details and shows them without rescanning. */
+    /**
+     * Re-reads the user's edited song details and shows them without rescanning. Read here rather than on the
+     * worker, so a scan in progress shows them at its next publish instead of only once it ends.
+     */
     void reloadOverrides() {
-        worker.post(() -> {
-            overrides = UserData.get(app).overrides();
-            publish(known.values(), false);
-        });
+        overrides = UserData.get(app).overrides();
+        worker.post(() -> publish(known.values(), false));
     }
 
     Track byPath(String path) {
         return byPath.get(path);
     }
 
-    /** Most recently added or changed files first. */
+    /** Most recently added or changed files first (up to RECENT_KEPT, sorted on the worker). */
     List<Track> recentlyAdded(int limit) {
-        ArrayList<Track> list = new ArrayList<>(tracks);
-        Collections.sort(list, (a, b) -> a.mtime > b.mtime ? -1 : a.mtime < b.mtime ? 1 : 0);
-        return list.subList(0, Math.min(limit, list.size()));
+        return recent.subList(0, Math.min(limit, recent.size()));
     }
 
+    /** Scans again; asked during a scan, it runs once that one ends (a deletion or new songs may be missed). */
     void rescan() {
-        if (scanning) return;
+        if (scanning) {
+            rescanPending = true;
+            return;
+        }
         scanning = true;
         worker.post(this::doScan);
+    }
+
+    /** Drops one file the app deleted, without walking the whole storage again. */
+    void remove(final String path) {
+        worker.post(() -> {
+            if (known.remove(path) == null) return;
+            db.delete(Collections.singletonList(path));
+            publish(known.values(), false);
+        });
     }
 
     List<Track> tracks() {
@@ -181,17 +197,14 @@ final class Library {
     }
 
     List<Group> albums() {
-        if (albums == null) albums = buildAlbums();
         return albums;
     }
 
     List<Group> artists() {
-        if (artists == null) artists = buildArtists();
         return artists;
     }
 
     List<Group> folders() {
-        if (folders == null) folders = buildFolders();
         return folders;
     }
 
@@ -225,7 +238,7 @@ final class Library {
         ArrayList<Group> out = new ArrayList<>();
         if (tokens.length == 0) return out;
         for (Group g : groups) {
-            if (matches(Track.fold(g.title), tokens)) {
+            if (matches(g.folded != null ? g.folded : Track.fold(g.title), tokens)) {
                 out.add(g);
                 if (out.size() >= limit) break;
             }
@@ -242,13 +255,31 @@ final class Library {
         return path;
     }
 
-    // ---- grouping (main thread) ----
+    // ---- grouping (worker thread, for each publish) ----
 
     private static String albumKey(Track t) {
         return Track.isBlank(t.album) ? "f:" + t.folder() : "a:" + Track.fold(t.album.trim());
     }
 
-    private List<Group> buildAlbums() {
+    /**
+     * Vietnamese collation keys, made once per distinct string while grouping: comparing keys is far cheaper
+     * than Collator.compare, which re-analyses both strings on every comparison of a sort.
+     */
+    private final class Keys {
+        private final HashMap<String, CollationKey> map = new HashMap<>();
+
+        CollationKey of(String s) {
+            if (s == null) s = "";
+            CollationKey k = map.get(s);
+            if (k == null) {
+                k = workerCollator.getCollationKey(s);
+                map.put(s, k);
+            }
+            return k;
+        }
+    }
+
+    private List<Group> buildAlbums(List<Track> tracks, Keys keys) {
         HashMap<String, Group> map = new HashMap<>();
         for (Track t : tracks) {
             String key = albumKey(t);
@@ -266,10 +297,10 @@ final class Library {
             String who = names.size() == 1 ? names.iterator().next() : "Nhiều nghệ sĩ";
             g.subtitle = who + " · " + Ui.count(g.tracks.size(), "bài");
         }
-        return sortGroups(map.values());
+        return sortGroups(map.values(), keys);
     }
 
-    private List<Group> buildArtists() {
+    private List<Group> buildArtists(List<Track> tracks, Keys keys) {
         HashMap<String, Group> map = new HashMap<>();
         for (Track t : tracks) {
             String name = t.artistOrUnknown();
@@ -282,18 +313,20 @@ final class Library {
             g.tracks.add(t);
         }
         for (Group g : map.values()) {
+            final HashMap<Track, CollationKey> album = new HashMap<>();
+            for (Track t : g.tracks) album.put(t, keys.of(t.albumOrFolder()));
             Collections.sort(g.tracks, (a, b) -> {
-                int c = collator.compare(a.albumOrFolder(), b.albumOrFolder());
+                int c = album.get(a).compareTo(album.get(b));
                 return c != 0 ? c : ALBUM_ORDER.compare(a, b);
             });
             HashSet<String> albumKeys = new HashSet<>();
             for (Track t : g.tracks) albumKeys.add(albumKey(t));
             g.subtitle = Ui.count(g.tracks.size(), "bài") + " · " + Ui.count(albumKeys.size(), "album");
         }
-        return sortGroups(map.values());
+        return sortGroups(map.values(), keys);
     }
 
-    private List<Group> buildFolders() {
+    private List<Group> buildFolders(List<Track> tracks, Keys keys) {
         HashMap<String, Group> map = new HashMap<>();
         for (Track t : tracks) {
             String key = t.folder();
@@ -305,17 +338,18 @@ final class Library {
             g.tracks.add(t);
         }
         for (Group g : map.values()) {
-            Collections.sort(g.tracks, (a, b) -> collator.compare(a.fileName(), b.fileName()));
+            Collections.sort(g.tracks, (a, b) -> keys.of(a.fileName()).compareTo(keys.of(b.fileName())));
             String parent = new File(g.key).getParent();
             g.subtitle = Ui.count(g.tracks.size(), "bài") + " · " + prettyPath(parent == null ? "/" : parent);
         }
-        return sortGroups(map.values());
+        return sortGroups(map.values(), keys);
     }
 
-    private List<Group> sortGroups(Collection<Group> groups) {
+    private static List<Group> sortGroups(Collection<Group> groups, Keys keys) {
         ArrayList<Group> list = new ArrayList<>(groups);
-        Collections.sort(list, (a, b) -> collator.compare(a.title, b.title));
-        return list;
+        for (Group g : list) g.folded = Track.fold(g.title);
+        Collections.sort(list, (a, b) -> keys.of(a.title).compareTo(keys.of(b.title)));
+        return Collections.unmodifiableList(list);
     }
 
     private static final Comparator<Track> ALBUM_ORDER = (a, b) -> {
@@ -422,15 +456,26 @@ final class Library {
         return out;
     }
 
+    /**
+     * BB10 shows the same storage under two roots (/mnt/sdcard and /accounts/1000/shared) through mounts that
+     * getCanonicalPath cannot see through, so the same file turns up twice. Such twins share name, size and
+     * modification time; only the first is kept, and roots are walked in order so that is the copy under the
+     * storage directory Android reports (where laptop sync writes).
+     */
     private static HashMap<String, long[]> walk(List<File> roots) {
         HashMap<String, long[]> found = new HashMap<>();
         HashSet<String> visited = new HashSet<>();
+        HashSet<String> seenFiles = new HashSet<>();
+        for (File r : roots) walkRoot(r, found, visited, seenFiles);
+        return found;
+    }
+
+    private static void walkRoot(File root, HashMap<String, long[]> found, HashSet<String> visited,
+                                 HashSet<String> seenFiles) {
         ArrayDeque<File> dirs = new ArrayDeque<>();
         ArrayDeque<Integer> depths = new ArrayDeque<>();
-        for (File r : roots) {
-            dirs.push(r);
-            depths.push(0);
-        }
+        dirs.push(root);
+        depths.push(0);
         while (!dirs.isEmpty()) {
             File dir = dirs.pop();
             int depth = depths.pop();
@@ -448,11 +493,12 @@ final class Library {
                         depths.push(depth + 1);
                     }
                 } else if (isAudio(name)) {
-                    found.put(f.getPath(), new long[] {f.lastModified(), f.length()});
+                    long mtime = f.lastModified(), size = f.length();
+                    if (!seenFiles.add(name + "\n" + size + "\n" + mtime)) continue;
+                    found.put(f.getPath(), new long[] {mtime, size});
                 }
             }
         }
-        return found;
     }
 
     private static boolean isAudio(String name) {
@@ -496,10 +542,11 @@ final class Library {
         return t;
     }
 
+    /** Trimmed tag text, or null when empty or only site branding (NhacCuaTui puts its name in the album). */
     private static String clean(String s) {
         if (s == null) return null;
         s = s.trim();
-        return s.isEmpty() ? null : s;
+        return s.isEmpty() || s.toLowerCase().contains("nhaccuatui") ? null : s;
     }
 
     private static int parseLeadingInt(String s) {
@@ -515,18 +562,26 @@ final class Library {
 
     private void publish(Collection<Track> all, boolean markLoaded) {
         final ArrayList<Track> list = new ArrayList<>(all.size());
+        Map<String, String[]> edits = overrides;
         for (Track t : all) {
-            String[] o = overrides.get(t.path);
+            String[] o = edits.get(t.path);
             list.add(o == null ? t : t.withOverride(o));
         }
-        final HashMap<Track, CollationKey> keys = new HashMap<>();
-        for (Track t : list) keys.put(t, workerCollator.getCollationKey(t.title == null ? "" : t.title));
-        Collections.sort(list, (a, b) -> keys.get(a).compareTo(keys.get(b)));
+        final Keys keys = new Keys();
+        Collections.sort(list, (a, b) -> keys.of(a.title).compareTo(keys.of(b.title)));
+        final List<Group> al = buildAlbums(list, keys), ar = buildArtists(list, keys), fo = buildFolders(list, keys);
+        ArrayList<Track> byDate = new ArrayList<>(list);
+        Collections.sort(byDate, (a, b) -> a.mtime > b.mtime ? -1 : a.mtime < b.mtime ? 1 : 0);
+        final List<Track> newest = Collections.unmodifiableList(
+                new ArrayList<>(byDate.subList(0, Math.min(RECENT_KEPT, byDate.size()))));
         main.post(() -> {
             tracks = Collections.unmodifiableList(list);
             byPath.clear();
             for (Track t : list) byPath.put(t.path, t);
-            albums = artists = folders = null;
+            albums = al;
+            artists = ar;
+            folders = fo;
+            recent = newest;
             if (markLoaded) loaded = true;
             for (Listener l : new ArrayList<>(listeners)) l.onLibraryChanged();
         });
@@ -537,6 +592,10 @@ final class Library {
             status = s;
             scanning = busy;
             for (Listener l : new ArrayList<>(listeners)) l.onScanStatus(s, busy);
+            if (!busy && rescanPending) {
+                rescanPending = false;
+                rescan();
+            }
         });
     }
 
@@ -567,9 +626,9 @@ final class Library {
                     Track t = new Track(c.getString(0));
                     t.mtime = c.getLong(1);
                     t.size = c.getLong(2);
-                    t.title = c.getString(3);
-                    t.artist = c.getString(4);
-                    t.album = c.getString(5);
+                    t.title = clean(c.getString(3));
+                    t.artist = clean(c.getString(4));
+                    t.album = clean(c.getString(5));
                     t.trackNo = c.getInt(6);
                     t.duration = c.getLong(7);
                     t.hasMeta = true;

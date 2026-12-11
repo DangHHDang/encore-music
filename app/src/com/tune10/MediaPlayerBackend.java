@@ -14,6 +14,7 @@ final class MediaPlayerBackend implements Backend, MediaPlayer.OnPreparedListene
     private final String path;
     private final Listener listener;
     private boolean prepared, released;
+    private float volume = 1f, gain = 1f;
 
     MediaPlayerBackend(String path, Listener listener) {
         this.path = path;
@@ -39,6 +40,7 @@ final class MediaPlayerBackend implements Backend, MediaPlayer.OnPreparedListene
     @Override
     public void onPrepared(MediaPlayer m) {
         prepared = true;
+        applyVolume();
         listener.onPrepared();
     }
 
@@ -58,8 +60,24 @@ final class MediaPlayerBackend implements Backend, MediaPlayer.OnPreparedListene
     @Override public void seekTo(long ms) { if (prepared) mp.seekTo((int) ms); }
     @Override public long position() { return prepared ? mp.getCurrentPosition() : 0; }
     @Override public long duration() { return prepared ? Math.max(0, mp.getDuration()) : 0; }
-    @Override public void setVolume(float v) { if (prepared) mp.setVolume(v, v); }
     @Override public boolean appliesFx() { return false; }
+
+    @Override
+    public void setVolume(float v) {
+        volume = v;
+        applyVolume();
+    }
+
+    /** The system player cannot go above full volume, so a quiet song stays as it is here; loud ones are cut. */
+    @Override
+    public void setGain(float g) {
+        gain = Math.min(1f, g);
+        applyVolume();
+    }
+
+    private void applyVolume() {
+        if (prepared) mp.setVolume(volume * gain, volume * gain);
+    }
 
     @Override
     public void release() {

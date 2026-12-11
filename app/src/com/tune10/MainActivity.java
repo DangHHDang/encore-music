@@ -3,7 +3,6 @@ package com.tune10;
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
@@ -96,6 +95,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private final ArrayList<Page> stack = new ArrayList<>();
     private String currentPath;
     private int lastQueuePos = -1;
+    /** Queue version and position the open queue page was last rebuilt for. */
+    private String shownQueue;
     private String nowArtPath;
     private Bitmap nowSharp, nowBlurred;
     private int rawArtAccent = Ui.DEFAULT_ACCENT;
@@ -116,7 +117,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private LyricsView npLyrics;
     private ProgressLine miniProgress;
     private SeekView npSeek;
-    private boolean seekDragging;
 
     private View eqPanel, eqPresetsScroll, eqBassRow;
     private SwitchView eqSwitch;
@@ -176,6 +176,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         setContentView(R.layout.activity_main);
         lib = Library.get(this);
         art = ArtCache.get();
+        art.init(getApplicationContext().getResources());
         bindViews();
         applyAppearance();
         applyNpStyle();
@@ -218,6 +219,9 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (svc != null) svc.removeListener(this);
         if (bound) unbindService(connection);
         if (accentAnim != null) accentAnim.cancel();
+        // A download thread would otherwise keep this activity alive and try to show dialogs on it.
+        if (sync != null) sync.cancel();
+        ui.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
@@ -305,8 +309,37 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> onRowClick(adapter.getItem(position)));
         list.setOnItemLongClickListener((parent, view, position, id) -> onRowLongClick(adapter.getItem(position)));
+        ((SwipeListView) list).setSwipeHandler(new SwipeListView.SwipeHandler() {
+            @Override
+            public boolean canSwipe(int position) {
+                // Song rows only, and not in the queue, where "remove" would read as "take out of the queue".
+                Row r = adapter.getItem(position);
+                return r != null && r.type == Row.TRACK && (searchMode || !currentPage().isQueue);
+            }
+
+            @Override
+            public void onDelete(int position) {
+                Row r = adapter.getItem(position);
+                if (r != null && r.track != null) confirmDelete(lib.resolve(r.track));
+            }
+        });
 
         mini.setOnClickListener(v -> openNowPlaying());
+        // Swipe the mini player for next/previous; a tap still opens now playing. The buttons stay put.
+        mini.setOnTouchListener(new SwipeToSkip(mini, new SwipeToSkip.Listener() {
+            @Override
+            public void onNext() {
+                if (svc != null) svc.next();
+            }
+
+            @Override
+            public void onPrevious() {
+                if (svc != null) svc.prevTrack();
+            }
+
+            @Override
+            public void onThrow(boolean next) { }
+        }, miniArt, (View) miniTitle.getParent()));
         miniPlay = icon(R.id.miniPlay, Glyphs.PLAY, "Phát/Tạm dừng");
         miniPlay.setOnClickListener(v -> { if (svc != null) svc.toggle(); });
         icon(R.id.miniNext, Glyphs.NEXT, "Bài tiếp").scale(0.42f).setOnClickListener(v -> { if (svc != null) svc.next(); });
@@ -328,22 +361,39 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 .setOnClickListener(v -> { if (svc != null) svc.next(); });
         npRepeat = noFocus(icon(R.id.npRepeat, Glyphs.REPEAT, "Lặp lại").scale(0.46f));
         npRepeat.setOnClickListener(v -> { if (svc != null) svc.cycleRepeat(); });
+        npSeek.setWaveMode(true);
         npSeek.setListener(new SeekView.Listener() {
             @Override
             public void onSeekPreview(long ms) {
-                seekDragging = true;
-                npPos.setText(Ui.time(ms));
+                String time = Ui.time(ms);
+                if (!time.contentEquals(npPos.getText())) npPos.setText(time);
             }
 
             @Override
             public void onSeek(long ms) {
-                seekDragging = false;
                 if (svc != null) svc.seekTo(ms);
             }
         });
         npLyrics.setListener(ms -> {
             if (svc != null) svc.seekTo(ms);
         });
+        npMiddle.setOnTouchListener(new SwipeToSkip(npMiddle, new SwipeToSkip.Listener() {
+            @Override
+            public void onNext() {
+                if (svc != null) svc.next();
+            }
+
+            @Override
+            public void onPrevious() {
+                if (svc != null) svc.prevTrack();
+            }
+
+            @Override
+            public void onThrow(boolean next) {
+                // On the record style the disc is flicked round the way of the swipe as the card flies.
+                if (npVinyl.getVisibility() == View.VISIBLE) npVinyl.kick(next);
+            }
+        }));
     }
 
     private IconView icon(int id, int glyph, String label) {
@@ -830,50 +880,41 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             return true;
         }
         if (r.type != Row.TRACK || svc == null) return false;
-        final Track t = r.track;
+        final Track t = lib.resolve(r.track);
         final Page page = currentPage();
         final boolean inQueue = page.isQueue && !searchMode;
         final boolean inPlaylist = page.playlistId >= 0 && !searchMode;
-        final ArrayList<String> labels = new ArrayList<>();
-        final ArrayList<Runnable> actions = new ArrayList<>();
+        ActionSheet sheet = new ActionSheet(this).header(t.title, t.artistOrUnknown(), t,
+                PlaceholderDrawable.of(t.albumOrFolder(), Glyphs.NOTE, PlaceholderDrawable.SHAPE_ROUNDED, Ui.dpf(10)));
         if (inQueue) {
             if (r.index != svc.queuePosition()) {
-                labels.add("Xóa khỏi hàng chờ");
-                actions.add(() -> svc.removeAt(r.index));
+                sheet.add(Glyphs.CLOSE, "Xóa khỏi hàng chờ", () -> svc.removeAt(r.index));
             }
         } else {
-            labels.add("Phát tiếp theo");
-            actions.add(() -> { svc.playNext(t); toast("Sẽ phát tiếp: " + t.title); });
-            labels.add("Thêm vào hàng chờ");
-            actions.add(() -> { svc.addToQueue(t); toast("Đã thêm vào hàng chờ"); });
+            sheet.add(Glyphs.NEXT, "Phát tiếp theo", () -> { svc.playNext(t); toast("Sẽ phát tiếp: " + t.title); });
+            sheet.add(Glyphs.QUEUE, "Thêm vào hàng chờ", () -> { svc.addToQueue(t); toast("Đã thêm vào hàng chờ"); });
         }
         if (inPlaylist) {
             final long id = page.playlistId;
-            labels.add("Xóa khỏi playlist");
-            actions.add(() -> { UserData.get(this).removeFromPlaylist(id, r.listIndex); refreshCurrentPage(); });
+            sheet.add(Glyphs.CLOSE, "Xóa khỏi playlist",
+                    () -> { UserData.get(this).removeFromPlaylist(id, r.listIndex); refreshCurrentPage(); });
             if (r.index > 0) {
                 final int above = rowForIndex(page, r.index - 1).listIndex;
-                labels.add("Chuyển lên");
-                actions.add(() -> { UserData.get(this).movePlaylistItem(id, r.listIndex, above); refreshCurrentPage(); });
+                sheet.add(Glyphs.CHEVRON_DOWN, 180f, "Chuyển lên",
+                        () -> { UserData.get(this).movePlaylistItem(id, r.listIndex, above); refreshCurrentPage(); });
             }
             if (r.index < page.tracks.size() - 1) {
                 final int below = rowForIndex(page, r.index + 1).listIndex;
-                labels.add("Chuyển xuống");
-                actions.add(() -> { UserData.get(this).movePlaylistItem(id, r.listIndex, below); refreshCurrentPage(); });
+                sheet.add(Glyphs.CHEVRON_DOWN, "Chuyển xuống",
+                        () -> { UserData.get(this).movePlaylistItem(id, r.listIndex, below); refreshCurrentPage(); });
             }
         }
-        labels.add("Thêm vào playlist…");
-        actions.add(() -> addToPlaylist(Collections.singletonList(t.path)));
-        labels.add("Đến album");
-        actions.add(() -> openGroup(lib.albumOf(lib.resolve(t))));
-        labels.add("Đến nghệ sĩ");
-        actions.add(() -> openGroup(lib.artistOf(lib.resolve(t))));
-        labels.add("Sửa thông tin bài hát");
-        actions.add(() -> editInfo(lib.resolve(t)));
-        labels.add("Xóa khỏi máy…");
-        actions.add(() -> confirmDelete(lib.resolve(t)));
-        show(dialog().setTitle(t.title)
-                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run()));
+        sheet.add(Glyphs.PLAYLIST, "Thêm vào playlist…", () -> addToPlaylist(Collections.singletonList(t.path)));
+        sheet.add(Glyphs.ALBUM, "Đến album", () -> openGroup(lib.albumOf(t)));
+        sheet.add(Glyphs.PERSON, "Đến nghệ sĩ", () -> openGroup(lib.artistOf(t)));
+        sheet.add(Glyphs.EDIT, "Sửa thông tin bài hát", () -> editInfo(t));
+        sheet.addDanger(Glyphs.TRASH, "Xóa khỏi máy…", () -> confirmDelete(t));
+        sheet.show();
         return true;
     }
 
@@ -885,70 +926,51 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
 
     private void playlistMenu(final Row r) {
         final long id = r.playlistId;
-        String[] items = {"Phát", "Phát ngẫu nhiên", "Đổi tên", "Xóa playlist"};
-        show(dialog().setTitle(r.title).setItems(items, (d, which) -> {
-            List<Track> tracks = resolvePaths(UserData.get(this).playlistPaths(id));
-            switch (which) {
-                case 0:
-                case 1:
-                    if (svc != null && !tracks.isEmpty()) svc.playList(tracks, which == 1 ? -1 : 0, which == 1);
-                    break;
-                case 2:
-                    prompt("Đổi tên playlist", r.title, name -> {
-                        UserData.get(this).renamePlaylist(id, name);
-                        refreshRoot();
-                    });
-                    break;
-                case 3:
-                    show(dialog().setTitle("Xóa playlist “" + r.title + "”?")
-                            .setMessage("Chỉ xóa danh sách, các bài hát vẫn còn trong máy.")
-                            .setNegativeButton("Hủy", null)
-                            .setPositiveButton("Xóa", (d2, w2) -> {
-                                UserData.get(this).deletePlaylist(id);
-                                refreshRoot();
-                            }));
-                    break;
-            }
-        }));
+        final List<Track> tracks = resolvePaths(UserData.get(this).playlistPaths(id));
+        new ActionSheet(this)
+                .header(r.title, Ui.count(tracks.size(), "bài hát"), null,
+                        PlaceholderDrawable.of(r.title, Glyphs.PLAYLIST, PlaceholderDrawable.SHAPE_ROUNDED, Ui.dpf(10)))
+                .add(Glyphs.PLAY, "Phát", () -> {
+                    if (svc != null && !tracks.isEmpty()) svc.playList(tracks, 0, false);
+                })
+                .add(Glyphs.SHUFFLE, "Phát ngẫu nhiên", () -> {
+                    if (svc != null && !tracks.isEmpty()) svc.playList(tracks, -1, true);
+                })
+                .add(Glyphs.EDIT, "Đổi tên", () -> prompt(Glyphs.EDIT, "Đổi tên playlist", r.title, "Tên playlist",
+                        "Lưu", name -> {
+                            UserData.get(this).renamePlaylist(id, name);
+                            refreshRoot();
+                        }))
+                .addDanger(Glyphs.TRASH, "Xóa playlist", () -> new CardDialog(this)
+                        .dangerIcon(Glyphs.TRASH)
+                        .title("Xóa playlist “" + r.title + "”?")
+                        .message("Chỉ xóa danh sách, các bài hát vẫn còn trong máy.")
+                        .cancel("Hủy")
+                        .danger("Xóa", () -> {
+                            UserData.get(this).deletePlaylist(id);
+                            refreshRoot();
+                        })
+                        .show())
+                .show();
     }
 
     // ---- dialogs ----
 
-    private AlertDialog.Builder dialog() {
-        return new AlertDialog.Builder(this, Ui.light ? AlertDialog.THEME_HOLO_LIGHT : AlertDialog.THEME_HOLO_DARK);
-    }
-
-    private AlertDialog show(AlertDialog.Builder b) {
-        AlertDialog d = b.create();
-        d.show();
-        return d;
-    }
-
-    private EditText field(String value, String hint) {
-        EditText e = new EditText(this);
-        e.setSingleLine(true);
-        e.setText(value == null ? "" : value);
-        e.setHint(hint);
-        e.setSelection(e.length());
-        return e;
-    }
-
-    private void prompt(String title, String initial, final TextChoice done) {
-        final EditText input = field(initial, null);
-        LinearLayout box = new LinearLayout(this);
-        box.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(16), 0);
-        box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        show(dialog().setTitle(title).setView(box)
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("OK", (d, w) -> {
+    /** Asks for one line of text; done hears it trimmed, and only if it is not empty. */
+    private void prompt(int glyph, String title, String initial, String hint, String confirm,
+                        final TextChoice done) {
+        CardDialog d = new CardDialog(this).icon(glyph).title(title);
+        final EditText input = d.field(null, initial, hint);
+        d.cancel("Hủy")
+                .primary(confirm, () -> {
                     String text = input.getText().toString().trim();
                     if (!text.isEmpty()) done.picked(text);
-                }));
+                })
+                .show();
     }
 
     private void newPlaylist(final List<String> paths) {
-        prompt("Tên playlist mới", "", name -> {
+        prompt(Glyphs.PLAYLIST, "Playlist mới", "", "Tên playlist", "Tạo", name -> {
             UserData data = UserData.get(this);
             long id = data.createPlaylist(name);
             if (!paths.isEmpty()) data.addToPlaylist(id, paths);
@@ -957,71 +979,99 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         });
     }
 
+    /** Picks a playlist for these songs from a card, the new-playlist choice first so it never scrolls away. */
     private void addToPlaylist(final List<String> paths) {
         final List<UserData.Playlist> lists = UserData.get(this).playlists();
-        String[] items = new String[lists.size() + 1];
-        for (int i = 0; i < lists.size(); i++) items[i] = lists.get(i).name;
-        items[lists.size()] = "+ Tạo playlist mới…";
-        show(dialog().setTitle("Thêm vào playlist").setItems(items, (d, which) -> {
-            if (which == lists.size()) {
-                newPlaylist(paths);
-                return;
-            }
-            UserData.get(this).addToPlaylist(lists.get(which).id, paths);
-            toast("Đã thêm vào “" + lists.get(which).name + "”");
-            refreshCurrentPage();
-        }));
+        Track one = paths.size() == 1 ? lib.resolve(new Track(paths.get(0))) : null;
+        if (one != null && one.title == null) one = null; // not in the library: no title to show
+        ActionSheet sheet = new ActionSheet(this).header("Thêm vào playlist",
+                one != null ? one.title : Ui.count(paths.size(), "bài hát"), one,
+                PlaceholderDrawable.of("playlist", Glyphs.PLAYLIST, PlaceholderDrawable.SHAPE_ROUNDED, Ui.dpf(10)));
+        sheet.add(Glyphs.PLUS, "Tạo playlist mới…", () -> newPlaylist(paths));
+        for (final UserData.Playlist p : lists) {
+            sheet.add(Glyphs.PLAYLIST, p.name, () -> {
+                UserData.get(this).addToPlaylist(p.id, paths);
+                toast("Đã thêm vào “" + p.name + "”");
+                refreshCurrentPage();
+            });
+        }
+        sheet.show();
     }
 
     private void editInfo(final Track t) {
-        final EditText title = field(t.title, "Tên bài hát");
-        final EditText artist = field(t.artist, "Nghệ sĩ");
-        final EditText album = field(t.album, "Album");
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(16), 0);
-        for (EditText e : new EditText[] {title, artist, album}) {
-            box.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-        show(dialog().setTitle("Sửa thông tin bài hát").setView(box)
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Lưu", (d, w) -> {
+        CardDialog d = new CardDialog(this).icon(Glyphs.EDIT).title("Sửa thông tin bài hát")
+                .subtitle(t.fileName());
+        final EditText title = d.field("TÊN BÀI HÁT", t.title, "Tên bài hát");
+        final EditText artist = d.field("NGHỆ SĨ", t.artist, "Nghệ sĩ");
+        final EditText album = d.field("ALBUM", t.album, "Album");
+        d.cancel("Hủy")
+                .primary("Lưu", () -> {
                     UserData.get(this).setOverride(t.path, title.getText().toString(),
                             artist.getText().toString(), album.getText().toString());
                     lib.reloadOverrides();
                     toast("Đã lưu. File nhạc gốc không bị thay đổi.");
-                }));
+                })
+                .show();
     }
 
+    /**
+     * Asks, then deletes the song's file and lyrics. A row opened by swiping stays open while asking: it closes
+     * on cancel, or slides away once the file is gone.
+     */
     private void confirmDelete(final Track t) {
-        show(dialog().setTitle("Xóa “" + t.title + "” khỏi máy?")
-                .setMessage("File nhạc (và file lời .lrc đi kèm, nếu có) sẽ bị xóa hẳn, không khôi phục được.")
-                .setNegativeButton("Hủy", null)
-                .setPositiveButton("Xóa", (d, w) -> {
+        final SwipeListView swipe = (SwipeListView) list;
+        final boolean[] deleted = {false};
+        new CardDialog(this)
+                .dangerIcon(Glyphs.TRASH)
+                .title("Xóa “" + t.title + "” khỏi máy?")
+                .message("File nhạc (và file lời .lrc đi kèm, nếu có) sẽ bị xóa hẳn, không khôi phục được.")
+                .cancel("Hủy")
+                .danger("Xóa", () -> {
                     java.io.File audio = new java.io.File(t.path);
                     if (!audio.delete() && audio.exists()) {
-                        toast("Không xóa được file. Kiểm tra quyền Shared Files của Tune10.");
+                        toast("Không xóa được file. Kiểm tra quyền Shared Files của Encore Music.");
                         return;
                     }
+                    deleted[0] = true;
                     String name = audio.getName();
                     int dot = name.lastIndexOf('.');
                     new java.io.File(audio.getParentFile(), (dot > 0 ? name.substring(0, dot) : name) + ".lrc")
                             .delete();
                     UserData.get(this).forget(t.path);
                     toast("Đã xóa “" + t.title + "”");
-                    lib.rescan();
-                }));
+                    swipe.dismissOpenRow(() -> {
+                        dropRows(t.path);
+                        // Only this file is gone: drop it from the library and the queue, no full rescan.
+                        lib.remove(t.path);
+                        if (svc != null) {
+                            java.util.HashSet<String> queued = new java.util.HashSet<>();
+                            for (Track q : svc.playOrder()) queued.add(q.path);
+                            queued.remove(t.path);
+                            svc.retainOnly(queued);
+                        }
+                    });
+                })
+                .onDismiss(() -> {
+                    if (!deleted[0]) swipe.closeSwipe();
+                })
+                .show();
+    }
+
+    /** Takes a deleted song's rows out of the list at once; the library update that follows rebuilds the pages. */
+    private void dropRows(String path) {
+        ArrayList<Row> keep = new ArrayList<>();
+        for (Row r : adapter.rows) {
+            if (!(r.type == Row.TRACK && r.track != null && path.equals(r.track.path))) keep.add(r);
+        }
+        adapter.setRows(keep);
     }
 
     private void showSleepDialog() {
         if (svc == null) return;
-        final int[] minutes = {0, 15, 30, 45, 60, 90, -1};
-        String[] items = {"Tắt hẹn giờ", "15 phút", "30 phút", "45 phút", "60 phút", "90 phút", "Hết bài đang phát"};
-        show(dialog().setTitle("Hẹn giờ tắt nhạc · " + sleepStatus()).setItems(items, (d, which) -> {
-            svc.setSleepTimer(minutes[which]);
-            toast(minutes[which] == 0 ? "Đã tắt hẹn giờ" : sleepStatus());
-        }));
+        SleepTimerDialog.show(this, svc, message -> {
+            toast(message);
+            if (tab == TAB_HOME && stack.isEmpty() && !searchMode) refreshRoot();
+        });
     }
 
     // ---- laptop sync ----
@@ -1029,34 +1079,65 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private void startSync(String host) {
         if (sync != null) return;
         final android.content.SharedPreferences prefs = getSharedPreferences("sync", MODE_PRIVATE);
-        final AlertDialog progress = show(dialog().setTitle("Nhận nhạc từ laptop")
-                .setMessage("Đang tìm laptop…")
-                .setCancelable(false)
-                .setNegativeButton("Hủy", (d, w) -> {
-                    if (sync != null) sync.cancel();
-                }));
+        final CardDialog progress = new CardDialog(this)
+                .icon(Glyphs.DOWNLOAD)
+                .title("Nhận nhạc từ laptop")
+                .subtitle("Đang tìm laptop…")
+                .cancelable(false);
+        final CardDialog.Progress bar = progress.progress();
+        progress.button("Hủy", () -> {
+            if (sync != null) sync.cancel();
+        }).show();
         sync = new LaptopSync();
-        sync.start(host != null ? host : prefs.getString("host", null), new LaptopSync.Listener() {
+        java.util.HashMap<String, String> have = new java.util.HashMap<>();
+        for (Track t : lib.tracks()) have.put(LaptopSync.haveKey(t.fileName()), t.path);
+        sync.start(host != null ? host : prefs.getString("host", null), have, new LaptopSync.Listener() {
             @Override
             public void onStatus(String text) {
-                progress.setMessage(text);
+                progress.setSubtitle(text);
             }
 
             @Override
             public void onFound(String found) {
                 prefs.edit().putString("host", found).apply();
+                progress.setSubtitle("Đã kết nối " + found);
+            }
+
+            @Override
+            public void onProgress(int index, int total, String name, int percent) {
+                progress.setSubtitle("Đang tải " + (index + 1) + "/" + total + " · " + percent + "%");
+                progress.setMessage(name);
+                bar.setFraction((index + percent / 100f) / Math.max(1, total));
+            }
+
+            @Override
+            public void onSaved(String path) {
+                // The waveform is measured now, in the background, so it shows at once when the song is played.
+                if (!path.toLowerCase().endsWith(".lrc")) {
+                    Waveform.get(MainActivity.this).prepare(Collections.singletonList(path));
+                    return;
+                }
+                // "No lyrics" may be remembered for this song; read again, and show them now if it is playing.
+                Lyrics.forgetAll();
+                Track playing = svc == null ? null : lib.resolve(svc.current());
+                if (playing != null) loadLyrics(playing);
             }
 
             @Override
             public void onDone(int downloaded, int skipped, String error, boolean notFound) {
                 sync = null;
-                if (progress.isShowing()) progress.dismiss();
+                if (isFinishing() || isDestroyed()) return; // its windows are gone: nothing to show on
+                progress.dismiss();
                 if (notFound) {
-                    show(dialog().setTitle("Không tìm thấy laptop")
-                            .setMessage(error + "\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x).")
-                            .setNegativeButton("Đóng", null)
-                            .setPositiveButton("Nhập địa chỉ", (d, w) ->
-                                    prompt("Địa chỉ laptop", prefs.getString("host", "169.254."), MainActivity.this::startSync)));
+                    new CardDialog(MainActivity.this)
+                            .dangerIcon(Glyphs.CLOSE)
+                            .title("Không tìm thấy laptop")
+                            .message(error + "\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x).")
+                            .cancel("Đóng")
+                            .primary("Nhập địa chỉ", () -> prompt(Glyphs.DOWNLOAD, "Địa chỉ laptop",
+                                    prefs.getString("host", "169.254."), "169.254.x.x", "Kết nối",
+                                    MainActivity.this::startSync))
+                            .show();
                     return;
                 }
                 String summary = downloaded > 0 ? "Đã nhận " + downloaded + " file" : "Không có file mới";
@@ -1098,6 +1179,11 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 v.getLayoutParams().height = Ui.dp(Ui.rowHeightDp());
                 View artView = v.findViewById(R.id.art);
                 artView.getLayoutParams().width = artView.getLayoutParams().height = Ui.dp(Ui.rowArtDp());
+                IconView trash = (IconView) v.findViewById(R.id.rowDeleteIcon);
+                trash.glyph(Glyphs.TRASH).color(0xFFFFFFFF).scale(0.55f).describe("Xóa khỏi máy");
+                // The list handles the tap (SwipeListView), so the icon must not take it.
+                trash.setClickable(false);
+                trash.setFocusable(false);
             }
             Ui.applyTheme(v);
             Ui.applyTextScale(v);
@@ -1113,6 +1199,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 return h;
             }
             View v = convert != null ? convert : inflate(R.layout.row, parent);
+            ((SwipeListView) list).resetRow(v);
             ImageView artView = (ImageView) v.findViewById(R.id.art);
             TextView title = (TextView) v.findViewById(R.id.title);
             TextView sub = (TextView) v.findViewById(R.id.sub);
@@ -1125,7 +1212,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             int thumb = Ui.dp(Ui.rowArtDp());
             switch (r.type) {
                 case Row.TRACK:
-                    art.load(artView, r.track, thumb, ArtCache.ROUNDED, radius,
+                    art.loadTrack(artView, r.track, thumb, radius,
                             PlaceholderDrawable.of(r.track.albumOrFolder(), Glyphs.NOTE,
                                     PlaceholderDrawable.SHAPE_ROUNDED, radius));
                     break;
@@ -1139,7 +1226,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                         art.load(artView, g.tracks.get(0), thumb, ArtCache.CIRCLE, 0,
                                 PlaceholderDrawable.of(g.title, Glyphs.PERSON, PlaceholderDrawable.SHAPE_CIRCLE, 0));
                     } else {
-                        art.load(artView, g.tracks.get(0), thumb, ArtCache.ROUNDED, radius,
+                        // An album without art shows the default cover, like its songs.
+                        art.loadTrack(artView, g.tracks.get(0), thumb, radius,
                                 PlaceholderDrawable.of(g.title, Glyphs.ALBUM, PlaceholderDrawable.SHAPE_ROUNDED,
                                         radius));
                     }
@@ -1206,6 +1294,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
 
     @Override
     public void onLibraryChanged() {
+        shownQueue = null; // titles may have changed: the queue page is rebuilt below
         refreshRoot();
         if (!stack.isEmpty() && currentPage().playlistId >= 0) refreshCurrentPage();
         if (searchMode) runSearch();
@@ -1339,13 +1428,17 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             }
             currentPath = t.path;
             if (tab == TAB_HOME && stack.isEmpty() && !searchMode) refreshRoot();
-            art.load(miniArt, t, Ui.dp(40), ArtCache.ROUNDED, Ui.dpf(6),
+            art.loadTrack(miniArt, t, Ui.dp(40), Ui.dpf(6),
                     PlaceholderDrawable.of(t.albumOrFolder(), Glyphs.NOTE, PlaceholderDrawable.SHAPE_ROUNDED, Ui.dpf(6)));
             loadNowArt(t);
             loadLyrics(t);
+            loadWaveform(t);
             adapter.notifyDataSetChanged();
         }
-        if (!searchMode && !stack.isEmpty() && currentPage().isQueue) {
+        // Rebuild the open queue page only when the queue or the current entry changed, not on play/pause.
+        String queueShape = svc.queueVersion() + "/" + queuePos;
+        if (!searchMode && !stack.isEmpty() && currentPage().isQueue && !queueShape.equals(shownQueue)) {
+            shownQueue = queueShape;
             saveScroll();
             Page old = currentPage();
             Page q = queuePage();
@@ -1380,6 +1473,13 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         v.setScaleY(0.96f);
         v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300)
                 .setInterpolator(new DecelerateInterpolator()).start();
+    }
+
+    private void loadWaveform(Track t) {
+        npSeek.clearLevels();
+        Waveform.get(this).load(t.path, (path, levels) -> {
+            if (path.equals(currentPath)) npSeek.setLevels(levels, path);
+        });
     }
 
     private void loadNowArt(final Track t) {
@@ -1421,7 +1521,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         long pos = svc.position(), dur = svc.duration();
         miniProgress.setFraction(dur > 0 ? pos / (float) dur : 0f);        if (npOpen) {
             npSeek.setProgress(pos, dur);
-            if (!seekDragging) npPos.setText(Ui.time(pos));
+            if (!npSeek.isDragging()) npPos.setText(Ui.time(pos));
             npDur.setText(dur > 0 ? Ui.time(dur) : "--:--");
             Track t = lib.resolve(svc.current());
             String header = npHeaderText(t);
@@ -1738,6 +1838,12 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 settings.crossfade, i -> {
                     settings.crossfade = i;
                     onSettingsChanged(false, false);
+                });
+        choiceSection("CÂN BẰNG ÂM LƯỢNG GIỮA CÁC BÀI", "evenVolume", new String[] {"Tắt", "Bật"},
+                settings.evenVolume ? 1 : 0, i -> {
+                    settings.evenVolume = i == 1;
+                    onSettingsChanged(false, false);
+                    if (svc != null) svc.evenVolumeChanged();
                 });
         choiceSection("CỠ CHỮ", "text", new String[] {"Nhỏ", "Vừa", "Lớn"}, settings.textSize, i -> {
             settings.textSize = i;

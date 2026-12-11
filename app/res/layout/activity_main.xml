@@ -141,7 +141,7 @@
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <ListView
+            <com.tune10.SwipeListView
                 android:id="@+id/list"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
@@ -418,26 +418,31 @@
             <com.tune10.SeekView
                 android:id="@+id/npSeek"
                 android:layout_width="match_parent"
-                android:layout_height="30dp"
-                android:layout_marginTop="8dp" />
+                android:layout_height="38dp"
+                android:layout_marginTop="4dp" />
 
             <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="-4dp">
 
+                <!-- Fixed widths: a wrap_content label re-lays out the whole screen each time its text
+                     changes, which made dragging the seek bar stutter (0.6.20). -->
                 <TextView
                     android:id="@+id/npPos"
-                    android:layout_width="wrap_content"
+                    android:layout_width="64dp"
                     android:layout_height="wrap_content"
+                    android:singleLine="true"
                     android:tag="t2"
                     android:textSize="11sp" />
 
                 <TextView
                     android:id="@+id/npDur"
-                    android:layout_width="wrap_content"
+                    android:layout_width="64dp"
                     android:layout_height="wrap_content"
                     android:layout_gravity="right"
+                    android:gravity="right"
+                    android:singleLine="true"
                     android:tag="t2"
                     android:textSize="11sp" />
             </FrameLayout>

@@ -22,7 +22,7 @@ final class TabView extends TextView {
         else setText(label);
         setGravity(Gravity.CENTER);
         setTextSize(14);
-        setSingleLine(true);
+        if (glyph < 0) setSingleLine(true); // an icon tab has no text to keep on one line
         setFocusable(true);
         setClickable(true);
         setCurrent(false);
@@ -41,14 +41,22 @@ final class TabView extends TextView {
         invalidate();
     }
 
+    // A single-line, centred TextView may scroll its canvas sideways, so what is drawn here undoes that scroll
+    // and is placed in view coordinates. The home tab once drew its icon off to the side this way.
+
     @Override
     protected void onDraw(Canvas c) {
         if (isFocused() || isPressed()) {
+            c.save();
+            c.translate(getScrollX(), getScrollY());
             paint.setColor(isPressed() ? Ui.pressFill : Ui.focusFill);
             rect.set(Ui.dpf(2), Ui.dpf(8), getWidth() - Ui.dpf(2), getHeight() - Ui.dpf(8));
             c.drawRoundRect(rect, Ui.dpf(16), Ui.dpf(16), paint);
+            c.restore();
         }
         super.onDraw(c);
+        c.save();
+        c.translate(getScrollX(), getScrollY());
         if (glyph >= 0) {
             Glyphs.draw(c, glyph, getWidth() / 2f, getHeight() / 2f, Ui.dpf(22), current ? Ui.text : Ui.text3);
         }
@@ -59,5 +67,6 @@ final class TabView extends TextView {
             rect.set(cx - w / 2f, getHeight() - Ui.dpf(5), cx + w / 2f, getHeight() - Ui.dpf(2));
             c.drawRoundRect(rect, Ui.dpf(2), Ui.dpf(2), paint);
         }
+        c.restore();
     }
 }

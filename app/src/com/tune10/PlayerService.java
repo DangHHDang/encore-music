@@ -29,6 +29,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class PlayerService extends Service implements AudioManager.OnAudioFocusChangeListener {
 
@@ -425,7 +427,16 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
     }
 
     void prev() {
-        if (position() > 3000 || pos <= 0 && repeat != REPEAT_ALL) {
+        if (position() > 3000) {
+            seekTo(0);
+            return;
+        }
+        prevTrack();
+    }
+
+    /** The previous song even if this one has played a while (a swipe means "that song", not "restart"). */
+    void prevTrack() {
+        if (pos <= 0 && repeat != REPEAT_ALL) {
             seekTo(0);
             return;
         }
@@ -585,6 +596,48 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
         backend = dsp ? new DspBackend(t.path, fx(), cb) : new MediaPlayerBackend(t.path, cb);
         cb.owner = backend;
         backend.prepare();
+        applyLoudness(backend, t);
+    }
+
+    // ---- even volume ----
+
+    /** Songs are brought to this loudness (what YouTube and Spotify play at). */
+    private static final float TARGET_LUFS = -14f;
+    /** A quiet song is raised at most this much: more would lean on the limiter. Loud ones may drop further. */
+    private static final float MAX_BOOST_DB = 4f, MAX_CUT_DB = 12f;
+
+    static float gainFor(float lufs) {
+        if (Float.isNaN(lufs)) return 1f;
+        float db = Math.max(-MAX_CUT_DB, Math.min(MAX_BOOST_DB, TARGET_LUFS - lufs));
+        return (float) Math.pow(10, db / 20);
+    }
+
+    /**
+     * Sets b's gain from its song's measured loudness, or back to 1 with even volume off. A song not measured
+     * yet starts at 1 and glides to its level once the measurement (a second or two) is done.
+     */
+    private void applyLoudness(final Backend b, Track t) {
+        if (!Settings.evenVolume(this)) {
+            b.setGain(1f);
+            return;
+        }
+        Waveform.get(this).loudness(t.path, (path, lufs) -> {
+            if (b == backend || b == fadingOut) b.setGain(gainFor(lufs));
+        });
+    }
+
+    /** The even-volume setting changed: applies it to the song playing now. */
+    void evenVolumeChanged() {
+        Track t = current();
+        if (backend != null && t != null) applyLoudness(backend, t);
+    }
+
+    /** Measures the next song while this one plays, so it starts at its own level rather than gliding there. */
+    private void measureUpNext() {
+        Track next = upNext();
+        if (next != null && Settings.evenVolume(this)) {
+            Waveform.get(this).prepare(Collections.singletonList(next.path));
+        }
     }
 
     /** Routes one backend's events to the service, ignoring them once that backend is replaced. */
@@ -641,6 +694,7 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
         } else {
             endFade();
         }
+        measureUpNext();
         onPlayStateChanged();
     }
 
@@ -769,24 +823,56 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
                 .apply();
     }
 
+    /**
+     * Writes queue files one after another, off the main thread. Static, so a service created again in the
+     * same process still waits behind the last instance's write.
+     */
+    private static final ExecutorService DISK = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "queue-save");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** Bumped on every change to the queue or its order, so a screen can tell those from a play/pause. */
+    private int queueVersion;
+
+    int queueVersion() {
+        return queueVersion;
+    }
+
     /** queue.tsv: one track per line (path, title, artist, album, duration), then the play order. */
     private void saveQueue() {
-        File f = new File(getFilesDir(), "queue.tsv");
+        queueVersion++;
+        // Snapshot on the main thread (the queue is only changed here); write on DISK.
+        StringBuilder sb = new StringBuilder(queue.size() * 120 + 16);
+        for (Track t : queue) {
+            sb.append(t.path).append('\t').append(nz(t.title)).append('\t').append(nz(t.artist)).append('\t')
+                    .append(nz(t.album)).append('\t').append(t.duration).append('\n');
+        }
+        sb.append("#order");
+        for (int i : order) sb.append('\t').append(i);
+        sb.append('\n');
+        final String text = sb.toString();
+        final File f = new File(getFilesDir(), "queue.tsv");
+        DISK.execute(() -> writeAtomically(f, text));
+        saveState();
+    }
+
+    /** Writes a temporary file and renames it over f, so a crash mid-write never leaves half a queue. */
+    private static void writeAtomically(File f, String text) {
+        File tmp = new File(f.getPath() + ".tmp");
         Writer w = null;
         try {
-            w = new OutputStreamWriter(new FileOutputStream(f), "UTF-8");
-            for (Track t : queue) {
-                w.write(t.path + "\t" + nz(t.title) + "\t" + nz(t.artist) + "\t" + nz(t.album) + "\t"
-                        + t.duration + "\n");
-            }
-            StringBuilder sb = new StringBuilder("#order");
-            for (int i : order) sb.append('\t').append(i);
-            w.write(sb.append('\n').toString());
-        } catch (IOException ignored) {
+            w = new OutputStreamWriter(new FileOutputStream(tmp), "UTF-8");
+            w.write(text);
+            w.close();
+            w = null;
+            if (!tmp.renameTo(f)) tmp.delete();
+        } catch (IOException e) {
+            tmp.delete();
         } finally {
             if (w != null) try { w.close(); } catch (IOException ignored) { }
         }
-        saveState();
     }
 
     private static String nz(String s) {
