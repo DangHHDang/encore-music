@@ -5,6 +5,7 @@
 GET /                  page to download the APK, music, lyrics and wallpapers in the browser
 GET /api/list          "size<TAB>path" per line: the music and .lrc files, for the app's bulk download
 GET /music/<path>      one file from the transfer folder
+GET /release/<name>    one of the APKs kept in release/, next to the build folder (such as the user version)
 Only files found by walking the transfer folder are served; request paths are never joined onto disk paths.
 Before music is listed or sent, NhacCuaTui's branding is removed from the MP3s in place (see nct_clean.py).
 """
@@ -26,6 +27,14 @@ TYPES = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.m4b': 'audio/mp4', '.aac':
          '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.wav': 'audio/wav',
          '.lrc': 'text/plain; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}
 apk_name = os.path.basename(apk)
+release_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(apk))), 'release')
+
+
+def releases():
+    """File name -> absolute path of the APKs in the release folder."""
+    if not os.path.isdir(release_dir):
+        return {}
+    return {f: os.path.join(release_dir, f) for f in sorted(os.listdir(release_dir)) if f.lower().endswith('.apk')}
 
 
 def files(exts):
@@ -74,14 +83,18 @@ def page():
         % html.escape(media_dir)
     image_html = ('<h3>Hình nền (%d)</h3><p><small>Tải về, mở trong Pictures rồi đặt làm hình nền.</small></p>'
                   '<ul>%s</ul>' % (len(images), items(images))) if images else ''
+    release_html = ''.join('<li><a href="/release/%s">%s</a></li>' % (urllib.parse.quote(f), html.escape(f))
+                           for f in releases())
+    if release_html:
+        release_html = '<h3>Các bản đã đóng gói</h3><ul>%s</ul>' % release_html
     return ('<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width">'
             '<title>Encore Music</title><style>body{background:#0e1014;color:#f2f3f5;font-family:sans-serif;padding:12px}'
             'a{color:#2bd9a0}li{margin:12px 0}small{color:#98a0ac}.btn{display:inline-block;padding:12px 22px;'
             'background:#2bd9a0;color:#0e1014;border-radius:22px;font-weight:bold;text-decoration:none}</style>'
-            '</head><body><h2>Encore Music</h2><p><a class="btn" href="/%s">Tải Encore Music</a></p>'
+            '</head><body><h2>Encore Music</h2><p><a class="btn" href="/%s">Tải Encore Music</a></p>%s'
             '<h3>Nhạc từ laptop (%d)</h3><p><small>Nhanh hơn: trong Encore Music, mở Trang chủ, bấm '
             '“Nhận nhạc từ laptop” để tải tất cả một lần.</small></p><ul>%s</ul>%s</body></html>'
-            % (apk_name, len(music), music_html, image_html)).encode('utf-8')
+            % (apk_name, release_html, len(music), music_html, image_html)).encode('utf-8')
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -89,6 +102,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.unquote(self.path.split('?')[0])
         if path == '/' + apk_name:
             self.send_bytes(open(apk, 'rb').read(), 'application/vnd.android.package-archive', apk_name)
+        elif path.startswith('/release/') and path[len('/release/'):] in releases():
+            name = path[len('/release/'):]
+            self.send_file(releases()[name], 'application/vnd.android.package-archive', name)
         elif path in ('/', '/index.html'):
             clean_music()
             self.send_bytes(page(), 'text/html; charset=utf-8')
