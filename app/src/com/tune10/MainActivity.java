@@ -214,6 +214,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         ui.removeCallbacks(ticker);
         ui.post(ticker);
         updateSpin();
+        lib.refresh();
     }
 
     @Override
