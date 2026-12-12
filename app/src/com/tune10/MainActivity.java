@@ -247,6 +247,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
 
     @Override
     protected void onPause() {
+        // Leaving the app ends the chance to undo: a song swiped away is deleted now.
+        commitPendingDelete();
         ui.removeCallbacks(ticker);
         npVinyl.setSpinning(false);
         super.onPause();
@@ -361,7 +363,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             @Override
             public void onDelete(int position) {
                 Row r = adapter.getItem(position);
-                if (r != null && r.track != null) confirmDelete(lib.resolve(r.track));
+                if (r != null && r.track != null) deleteWithUndo(lib.resolve(r.track));
             }
         });
 
@@ -1098,47 +1100,140 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 .show();
     }
 
-    /**
-     * Asks, then deletes the song's file and lyrics. A row opened by swiping stays open while asking: it closes
-     * on cancel, or slides away once the file is gone.
-     */
+    /** From the song's menu: asks, then deletes the song's file and lyrics at once. */
     private void confirmDelete(final Track t) {
-        final SwipeListView swipe = (SwipeListView) list;
-        final boolean[] deleted = {false};
         new CardDialog(this)
                 .dangerIcon(Glyphs.TRASH)
                 .title(L.t("Xóa “", "Delete “") + t.title + L.t("” khỏi máy?", "” from the phone?"))
                 .message(L.t("File nhạc (và file lời .lrc đi kèm, nếu có) sẽ bị xóa hẳn, không khôi phục được.", "The music file (and its .lrc lyrics, if any) will be deleted for good."))
                 .cancel(L.t("Hủy", "Cancel"))
                 .danger(L.t("Xóa", "Delete"), () -> {
-                    java.io.File audio = new java.io.File(t.path);
-                    if (!audio.delete() && audio.exists()) {
-                        toast(L.t("Không xóa được file. Kiểm tra quyền Shared Files của Encore Music.", "Could not delete the file. Check Encore Music's Shared Files permission."));
-                        return;
-                    }
-                    deleted[0] = true;
-                    String name = audio.getName();
-                    int dot = name.lastIndexOf('.');
-                    new java.io.File(audio.getParentFile(), (dot > 0 ? name.substring(0, dot) : name) + ".lrc")
-                            .delete();
-                    UserData.get(this).forget(t.path);
-                    toast(L.t("Đã xóa “", "Deleted “") + t.title + "”");
-                    swipe.dismissOpenRow(() -> {
+                    if (deleteFiles(t)) {
+                        toast(L.t("Đã xóa “", "Deleted “") + t.title + "”");
                         dropRows(t.path);
-                        // Only this file is gone: drop it from the library and the queue, no full rescan.
-                        lib.remove(t.path);
-                        if (svc != null) {
-                            java.util.HashSet<String> queued = new java.util.HashSet<>();
-                            for (Track q : svc.playOrder()) queued.add(q.path);
-                            queued.remove(t.path);
-                            svc.retainOnly(queued);
-                        }
-                    });
-                })
-                .onDismiss(() -> {
-                    if (!deleted[0]) swipe.closeSwipe();
+                        forgetDeleted(t);
+                    }
                 })
                 .show();
+    }
+
+    // ---- swipe to delete, with a few seconds to undo ----
+
+    /** The song swiped away whose file is not deleted yet, and the rows it was taken from (for undo). */
+    private Track pendingDelete;
+    private ArrayList<Row> rowsBeforeDelete;
+    /** The page (or search) the song was swiped from: undo puts its rows back only if it is still shown. */
+    private Object pageOfDelete;
+    private View undoBar;
+    private final Runnable commitDelete = this::commitPendingDelete;
+
+    /**
+     * A song swiped away: its row goes at once, and a bar offers to undo for five seconds. Only then (or when the
+     * app is left, or another song is swiped) is the file really deleted; undo puts the row back, file untouched.
+     */
+    private void deleteWithUndo(final Track t) {
+        commitPendingDelete();
+        pendingDelete = t;
+        rowsBeforeDelete = new ArrayList<>(adapter.rows);
+        pageOfDelete = shownPage();
+        dropRows(t.path);
+        showUndo(L.t("Đã xóa “", "Deleted “") + t.title + "”", () -> {
+            ui.removeCallbacks(commitDelete);
+            pendingDelete = null;
+            if (rowsBeforeDelete != null && pageOfDelete == shownPage()) adapter.setRows(rowsBeforeDelete);
+            rowsBeforeDelete = null;
+            pageOfDelete = null;
+        });
+        ui.postDelayed(commitDelete, UNDO_MS);
+    }
+
+    private static final int UNDO_MS = 5000;
+
+    /** Deletes the file of the song swiped away, if any, and closes the undo bar. */
+    private void commitPendingDelete() {
+        ui.removeCallbacks(commitDelete);
+        hideUndo();
+        Track t = pendingDelete;
+        pendingDelete = null;
+        rowsBeforeDelete = null;
+        pageOfDelete = null;
+        if (t == null) return;
+        if (deleteFiles(t)) forgetDeleted(t);
+        else refreshCurrentPage();
+    }
+
+    /** What the list shows now: the search, the page on top of the stack, or the root. */
+    private Object shownPage() {
+        if (searchMode) return "search";
+        return stack.isEmpty() ? "root" : currentPage();
+    }
+
+    /** Deletes the song's file and its .lrc lyrics; false (and says so) when the file cannot be deleted. */
+    private boolean deleteFiles(Track t) {
+        java.io.File audio = new java.io.File(t.path);
+        if (!audio.delete() && audio.exists()) {
+            toast(L.t("Không xóa được file. Kiểm tra quyền Shared Files của Encore Music.", "Could not delete the file. Check Encore Music's Shared Files permission."));
+            return false;
+        }
+        String name = audio.getName();
+        int dot = name.lastIndexOf('.');
+        new java.io.File(audio.getParentFile(), (dot > 0 ? name.substring(0, dot) : name) + ".lrc").delete();
+        return true;
+    }
+
+    /** A deleted song leaves the library, the user's data and the queue; no full rescan. */
+    private void forgetDeleted(Track t) {
+        UserData.get(this).forget(t.path);
+        lib.remove(t.path);
+        if (svc != null) {
+            java.util.HashSet<String> queued = new java.util.HashSet<>();
+            for (Track q : svc.playOrder()) queued.add(q.path);
+            queued.remove(t.path);
+            svc.retainOnly(queued);
+        }
+    }
+
+    /** "Đã xóa “…” · Hoàn tác" at the foot of the screen, above the mini player. */
+    private void showUndo(String message, final Runnable undo) {
+        hideUndo();
+        android.widget.LinearLayout bar = new android.widget.LinearLayout(this);
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xFF2C313B);
+        bg.setCornerRadius(Ui.dp(14));
+        bar.setBackground(bg);
+        bar.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(6), Ui.dp(4));
+        TextView text = new TextView(this);
+        text.setText(message);
+        text.setTextColor(0xFFF2F3F5);
+        text.setTextSize(14);
+        text.setSingleLine(true);
+        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(text, new android.widget.LinearLayout.LayoutParams(0,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView action = new TextView(this);
+        action.setText(L.t("Hoàn tác", "Undo"));
+        action.setTextColor(Ui.accent);
+        action.setTextSize(14);
+        action.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        action.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10));
+        action.setOnClickListener(v -> {
+            hideUndo();
+            undo.run();
+        });
+        bar.addView(action);
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.BOTTOM);
+        int above = mini != null && mini.getVisibility() == View.VISIBLE ? mini.getHeight() : 0;
+        lp.setMargins(Ui.dp(12), 0, Ui.dp(12), above + Ui.dp(12));
+        ((android.widget.FrameLayout) findViewById(R.id.root)).addView(bar, lp);
+        undoBar = bar;
+    }
+
+    private void hideUndo() {
+        if (undoBar != null && undoBar.getParent() != null) ((android.view.ViewGroup) undoBar.getParent()).removeView(undoBar);
+        undoBar = null;
     }
 
     /** Takes a deleted song's rows out of the list at once; the library update that follows rebuilds the pages. */

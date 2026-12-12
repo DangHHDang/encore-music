@@ -112,6 +112,7 @@ final class L {
         JA.put("File nhạc (và file lời .lrc đi kèm, nếu có) sẽ bị xóa hẳn, không khôi phục được.", "音楽ファイル（付属の .lrc 歌詞ファイルも）は完全に削除され、元に戻せません。");
         JA.put("Không xóa được file. Kiểm tra quyền Shared Files của Encore Music.", "ファイルを削除できませんでした。Encore Music の Shared Files 権限を確認してください。");
         JA.put("Đã xóa “", "削除しました: “");
+        JA.put("Hoàn tác", "元に戻す");
         JA.put("Xóa khỏi máy", "端末から削除");
         JA.put("Gõ tên bài hát, nghệ sĩ hoặc album.\nKhông cần gõ dấu.", "曲名、アーティスト、アルバムを入力してください。\nベトナム語の声調記号は不要です。");
         JA.put("Không có kết quả cho “", "検索結果なし: “");

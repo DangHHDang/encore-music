@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Height and art size are set in code from the list density setting.
-     rowDelete sits behind rowContent and shows when a song row is swiped left (SwipeListView). -->
+     rowDelete sits behind rowContent, across the whole row, and shows as a song row is swiped left to delete it
+     (SwipeListView). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="56dp">
 
     <FrameLayout
         android:id="@+id/rowDelete"
-        android:layout_width="76dp"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_gravity="right"
         android:background="#FFE5484D"
         android:visibility="invisible">
 
@@ -17,7 +17,8 @@
             android:id="@+id/rowDeleteIcon"
             android:layout_width="40dp"
             android:layout_height="40dp"
-            android:layout_gravity="center" />
+            android:layout_marginRight="18dp"
+            android:layout_gravity="right|center_vertical" />
     </FrameLayout>
 
     <LinearLayout
