@@ -3,10 +3,11 @@
     python serve.py <host> <port> <EncoreMusic.apk> <transfer folder>
 
 GET /                  page to download the APK (named on it by app and version, read with aapt2), the kept
-                       builds by app newest first, music, lyrics and wallpapers in the browser
+                       newest kept build of each other app, music, lyrics and wallpapers in the browser
 GET /api/list          "size<TAB>path" per line: the music and .lrc files, for the app's bulk download
 GET /music/<path>      one file from the transfer folder
-GET /release/<name>    one of the APKs kept in release/, next to the build folder (such as the user version)
+GET /release/<name>    one of the APKs kept in release/, next to the build folder (such as the user version);
+                       older builds go in release/old/, which is not served
 Only files found by walking the transfer folder are served; request paths are never joined onto disk paths.
 Before music is listed or sent, NhacCuaTui's branding is removed from the MP3s in place (see nct_clean.py).
 """
@@ -113,18 +114,18 @@ def page():
         % html.escape(media_dir)
     image_html = ('<h3>Hình nền (%d)</h3><p><small>Tải về, mở trong Pictures rồi đặt làm hình nền.</small></p>'
                   '<ul>%s</ul>' % (len(images), items(images))) if images else ''
-    # The builds kept in release/, by app, newest first: the newest as a button, the rest small below it.
-    release_html = ''
-    for tag, title in (('-v1-', 'Encore Music (bản cho người dùng)'), ('-v2-', 'Encore Dev (bản thử)')):
-        names = sorted((f for f in releases() if tag in f), key=version_key, reverse=True)
-        if not names:
-            continue
-        older = ''.join('<li><a href="/release/%s">%s</a></li>' % (urllib.parse.quote(f), html.escape(f))
-                        for f in names[1:])
-        release_html += ('<h3>%s</h3><p><a class="btn2" href="/release/%s">Tải %s</a></p>%s'
-                         % (title, urllib.parse.quote(names[0]), html.escape(names[0]),
-                            '<p><small>Bản cũ hơn:</small></p><ul class="old">%s</ul>' % older if older else ''))
+    # The newest kept build of each app (older ones live in release/old/, not listed). An app's kept build is left
+    # out when the fresh build is the same app and at least as new, so the page never offers two of one app.
     label, version = app_of(apk)
+    release_html = ''
+    for tag, app, title in (('-v1-', 'Encore Music', 'Encore Music · bản cho người dùng'),
+                            ('-v2-', 'Encore Dev', 'Encore Dev · bản thử')):
+        names = sorted((f for f in releases() if tag in f), key=version_key, reverse=True)
+        if not names or (app == label and version_key('x-' + version) >= version_key(names[0])):
+            continue
+        kept = names[0].rsplit('-', 1)[-1][:-4]
+        release_html += ('<h3>%s</h3><p><a class="btn2" href="/release/%s">Tải %s %s</a></p>'
+                         % (title, urllib.parse.quote(names[0]), html.escape(app), html.escape(kept)))
     build_html = ('<p><a class="btn" href="/%s?v=%s">Tải %s %s</a></p><p><small>Bản vừa build trên laptop.'
                   '</small></p>' % (apk_name, urllib.parse.quote(version), html.escape(label), html.escape(version)))
     return ('<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width">'
@@ -132,7 +133,7 @@ def page():
             'a{color:#2bd9a0}li{margin:12px 0}small{color:#98a0ac}.btn{display:inline-block;padding:12px 22px;'
             'background:#2bd9a0;color:#0e1014;border-radius:22px;font-weight:bold;text-decoration:none}'
             '.btn2{display:inline-block;padding:9px 18px;border:1px solid #2bd9a0;border-radius:20px;'
-            'text-decoration:none}.old li{margin:6px 0;font-size:13px}</style>'
+            'text-decoration:none}</style>'
             '</head><body><h2>Encore Music</h2>%s%s'
             '<h3>Nhạc từ laptop (%d)</h3><p><small>Nhanh hơn: trong Encore Music, mở Trang chủ, bấm '
             '“Nhận nhạc từ laptop” để tải tất cả một lần.</small></p><ul>%s</ul>%s</body></html>'
