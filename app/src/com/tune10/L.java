@@ -203,5 +203,31 @@ final class L {
         JA.put("không tạo được thư mục ", "フォルダを作成できません: ");
         JA.put("không ghi đè được file cũ", "古いファイルを上書きできません");
         JA.put("không lưu được file", "ファイルを保存できません");
+        // Sound studio (0.6.33)
+        JA.put("Bass mạnh", "低音重視");
+        JA.put("Gốc", "オリジナル");
+        JA.put("Hội trường", "ホール");
+        JA.put("Đêm khuya", "深夜");
+        JA.put("Xóa kiểu chỉnh này?", "このプリセットを削除しますか？");
+        JA.put("Lưu kiểu chỉnh", "プリセットを保存");
+        JA.put("Tên, ví dụ: Tai nghe của tôi", "名前（例：自分のイヤホン）");
+        JA.put("Đã lưu kiểu chỉnh. Bấm giữ để xóa.", "プリセットを保存しました。長押しで削除できます。");
+        JA.put("PHONG CÁCH", "スタイル");
+        JA.put("HIỆU ỨNG", "エフェクト");
+        JA.put("Tăng treble", "高音強調");
+        JA.put("Độ rộng âm", "ステレオ幅");
+        JA.put("Cân bằng", "バランス");
+        JA.put("Giữa", "中央");
+        JA.put("T ", "左 ");
+        JA.put("P ", "右 ");
+        JA.put("Vang", "リバーブ");
+        JA.put("Tốc độ", "速度");
+        JA.put("Tốc độ đổi cả cao độ, như tua băng nhanh hoặc chậm.",
+                "速度を変えると音の高さも変わります（テープの早回し・遅回しのように）。");
+        JA.put("Chế độ đêm", "ナイトモード");
+        JA.put("Tiếng nhỏ to lên, tiếng lớn nhỏ lại, để nghe nhỏ mà vẫn rõ.",
+                "小さい音を大きく、大きい音を小さくして、小音量でも聞き取りやすくします。");
+        JA.put("Đặt lại hiệu ứng", "エフェクトをリセット");
+        JA.put("Đã đặt lại hiệu ứng. Bộ chỉnh âm giữ nguyên.", "エフェクトをリセットしました。イコライザーはそのままです。");
     }
 }

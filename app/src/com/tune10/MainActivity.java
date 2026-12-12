@@ -131,6 +131,32 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private AudioFx eqFx;
     private final ArrayList<TextView> eqChips = new ArrayList<>();
     private final ArrayList<EqBandView> eqBandViews = new ArrayList<>();
+    private LinearLayout eqEffects, eqUserRow;
+    private SwitchView eqNight;
+    private final ArrayList<TextView> eqStyleChips = new ArrayList<>();
+    private final ArrayList<TextView> eqUserChips = new ArrayList<>();
+    private final ArrayList<FxRow> eqRows = new ArrayList<>();
+
+    private interface FxGet {
+        int get(AudioFx fx);
+    }
+
+    private interface FxSet {
+        void set(AudioFx fx, int value);
+    }
+
+    private interface FxShow {
+        String show(int value);
+    }
+
+    /** One effect slider: the value runs from min to min + span. */
+    private static final class FxRow {
+        SeekView seek;
+        TextView value;
+        int min, span;
+        FxGet get;
+        FxShow show;
+    }
 
     private View settingsPanel;
     private LinearLayout settingsBody;
@@ -1676,6 +1702,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         eqBands = (LinearLayout) findViewById(R.id.eqBands);
         eqBass = (SeekView) findViewById(R.id.eqBass);
         eqBass.setFocusable(true);
+        eqEffects = (LinearLayout) findViewById(R.id.eqEffects);
+        findViewById(R.id.eqBassLabel).getLayoutParams().width = Ui.dp(96);
         icon(R.id.eqClose, Glyphs.CHEVRON_DOWN, L.t("Đóng", "Close")).setOnClickListener(v -> closeEq());
         eqSwitch.setContentDescription(L.t("Bật/tắt bộ chỉnh âm", "Equalizer on/off"));
         eqSwitch.setOnClickListener(v -> {
@@ -1754,6 +1782,195 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             eqBands.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
             eqBandViews.add(v);
         }
+        eqUserRow = new LinearLayout(this);
+        eqUserRow.setOrientation(LinearLayout.HORIZONTAL);
+        eqUserRow.setGravity(Gravity.CENTER_VERTICAL);
+        eqPresets.addView(eqUserRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        buildUserPresets();
+        buildEffects();
+    }
+
+    /** The user's saved equalizers after the built-in ones, then a chip to save the current one. */
+    private void buildUserPresets() {
+        eqUserRow.removeAllViews();
+        eqUserChips.clear();
+        for (final AudioFx.UserPreset p : eqFx.userPresets()) {
+            TextView c = chip(eqUserRow, p.name, false);
+            c.setTag(R.id.eqPresets, p.name);
+            c.setOnFocusChangeListener((v, has) -> refreshEq());
+            c.setOnClickListener(v -> {
+                eqFx.useUserPreset(p);
+                refreshEq();
+            });
+            c.setOnLongClickListener(v -> {
+                new CardDialog(this).icon(Glyphs.TRASH)
+                        .title(L.t("Xóa kiểu chỉnh này?", "Delete this preset?"))
+                        .subtitle(p.name)
+                        .cancel(L.t("Hủy", "Cancel"))
+                        .danger(L.t("Xóa", "Delete"), () -> {
+                            eqFx.deleteUserPreset(p.name);
+                            buildUserPresets();
+                            refreshEq();
+                        })
+                        .show();
+                return true;
+            });
+            eqUserChips.add(c);
+        }
+        final TextView save = chip(eqUserRow, "+ " + L.t("Lưu kiểu chỉnh", "Save preset"), false);
+        save.setOnFocusChangeListener((v, has) -> styleChip(save, false));
+        save.setOnClickListener(v -> prompt(Glyphs.EQ, L.t("Lưu kiểu chỉnh", "Save preset"), "",
+                L.t("Tên, ví dụ: Tai nghe của tôi", "Name, e.g. My headphones"), L.t("Lưu", "Save"), name -> {
+                    eqFx.saveUserPreset(name);
+                    buildUserPresets();
+                    refreshEq();
+                    toast(L.t("Đã lưu kiểu chỉnh. Bấm giữ để xóa.", "Preset saved. Press and hold to delete."));
+                }));
+    }
+
+    /** Styles, effect sliders, night mode and reset, under the bass slider. */
+    private void buildEffects() {
+        eqEffects.removeAllViews();
+        eqRows.clear();
+        eqStyleChips.clear();
+
+        eqEffects.addView(fxSection(L.t("PHONG CÁCH", "STYLES")));
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setHorizontalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(Ui.dp(16));
+        LinearLayout styles = new LinearLayout(this);
+        styles.setGravity(Gravity.CENTER_VERTICAL);
+        scroll.addView(styles);
+        for (int i = 0; i < AudioFx.STYLES.length; i++) {
+            final int index = i;
+            TextView c = chip(styles, AudioFx.STYLES[i].name(), false);
+            c.setOnFocusChangeListener((v, has) -> refreshEq());
+            c.setOnClickListener(v -> {
+                eqFx.useStyle(index);
+                refreshEq();
+            });
+            eqStyleChips.add(c);
+        }
+        eqEffects.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
+
+        eqEffects.addView(fxSection(L.t("HIỆU ỨNG", "EFFECTS")));
+        fxRow(L.t("Tăng treble", "Treble boost"), 0, 1000, AudioFx::trebleStrength,
+                (fx, v) -> fx.setTreble((short) v), v -> v / 10 + "%");
+        fxRow(L.t("Độ rộng âm", "Stereo width"), 0, 200, AudioFx::width, AudioFx::setWidth,
+                v -> v == 0 ? "Mono" : v + "%");
+        fxRow(L.t("Cân bằng", "Balance"), -100, 200, AudioFx::balance, AudioFx::setBalance,
+                v -> v == 0 ? L.t("Giữa", "Centre") : (v < 0 ? L.t("T ", "L ") + (-v) : L.t("P ", "R ") + v));
+        fxRow(L.t("Vang", "Reverb"), 0, 100, AudioFx::reverb, AudioFx::setReverb, v -> v + "%");
+        fxRow(L.t("Tốc độ", "Speed"), 50, 100, AudioFx::speed, AudioFx::setSpeed,
+                v -> String.format(java.util.Locale.US, "%.2f×", v / 100f));
+        eqEffects.addView(fxNote(L.t("Tốc độ đổi cả cao độ, như tua băng nhanh hoặc chậm.",
+                "Speed changes the pitch too, like a tape played fast or slow.")));
+
+        LinearLayout night = new LinearLayout(this);
+        night.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText(L.t("Chế độ đêm", "Night mode"));
+        label.setTag("ts");
+        label.setTextColor(Ui.textSoft);
+        label.setTextSize(13);
+        Ui.applyTextScale(label);
+        night.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        eqNight = new SwitchView(this, null);
+        eqNight.setFocusable(true);
+        eqNight.setContentDescription(L.t("Chế độ đêm", "Night mode"));
+        eqNight.setOnClickListener(v -> {
+            eqFx.setNight(!eqFx.night());
+            refreshEq();
+        });
+        night.addView(eqNight, new LinearLayout.LayoutParams(Ui.dp(60), Ui.dp(40)));
+        eqEffects.addView(night, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(44)));
+        eqEffects.addView(fxNote(L.t("Tiếng nhỏ to lên, tiếng lớn nhỏ lại, để nghe nhỏ mà vẫn rõ.",
+                "Quiet parts come up and loud parts go down, to listen softly and still hear everything.")));
+
+        LinearLayout resetRow = new LinearLayout(this);
+        resetRow.setPadding(0, Ui.dp(12), 0, Ui.dp(4));
+        final TextView reset = chip(resetRow, L.t("Đặt lại hiệu ứng", "Reset effects"), false);
+        reset.setOnFocusChangeListener((v, has) -> styleChip(reset, false));
+        reset.setOnClickListener(v -> {
+            eqFx.resetEffects();
+            refreshEq();
+            toast(L.t("Đã đặt lại hiệu ứng. Bộ chỉnh âm giữ nguyên.", "Effects reset. The equalizer is unchanged."));
+        });
+        eqEffects.addView(resetRow);
+    }
+
+    private TextView fxSection(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTag("t3");
+        t.setTextColor(Ui.text3);
+        t.setTextSize(11);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setPadding(Ui.dp(2), Ui.dp(16), 0, Ui.dp(6));
+        Ui.applyTextScale(t);
+        return t;
+    }
+
+    private TextView fxNote(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTag("t2");
+        t.setTextColor(Ui.text2);
+        t.setTextSize(12);
+        t.setLineSpacing(0, 1.1f);
+        t.setPadding(Ui.dp(2), 0, 0, Ui.dp(4));
+        Ui.applyTextScale(t);
+        return t;
+    }
+
+    /** A labelled slider for one effect, laid out like the bass row. */
+    private void fxRow(String label, int min, int span, FxGet get, final FxSet set, FxShow show) {
+        final FxRow r = new FxRow();
+        r.min = min;
+        r.span = span;
+        r.get = get;
+        r.show = show;
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTag("ts");
+        l.setTextColor(Ui.textSoft);
+        l.setTextSize(13);
+        l.setSingleLine(true);
+        Ui.applyTextScale(l);
+        row.addView(l, new LinearLayout.LayoutParams(Ui.dp(96), ViewGroup.LayoutParams.WRAP_CONTENT));
+        r.seek = new SeekView(this, null);
+        r.seek.setFocusable(true);
+        r.seek.setContentDescription(label);
+        r.seek.setListener(new SeekView.Listener() {
+            @Override
+            public void onSeekPreview(long value) {
+                set.set(eqFx, (int) value + r.min);
+                refreshEq();
+            }
+
+            @Override
+            public void onSeek(long value) {
+                set.set(eqFx, (int) value + r.min);
+                refreshEq();
+            }
+        });
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, Ui.dp(32), 1f);
+        sp.leftMargin = Ui.dp(6);
+        row.addView(r.seek, sp);
+        r.value = new TextView(this);
+        r.value.setTag("t2");
+        r.value.setTextColor(Ui.text2);
+        r.value.setTextSize(12);
+        r.value.setGravity(Gravity.RIGHT);
+        r.value.setSingleLine(true);
+        Ui.applyTextScale(r.value);
+        row.addView(r.value, new LinearLayout.LayoutParams(Ui.dp(46), ViewGroup.LayoutParams.WRAP_CONTENT));
+        eqEffects.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(44)));
+        eqRows.add(r);
     }
 
     private void refreshEq() {
@@ -1761,9 +1978,22 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (fx == null) return;
         eqSwitch.setOn(fx.isEnabled());
         for (int i = 0; i < eqChips.size(); i++) {
-            boolean selected = fx.isEnabled() && (i == 0 ? fx.preset() == AudioFx.CUSTOM : fx.preset() == i - 1);
+            boolean selected = fx.isEnabled() && (i == 0 ? fx.preset() == AudioFx.CUSTOM && fx.userPreset() == null
+                    : fx.preset() == i - 1);
             styleChip(eqChips.get(i), selected);
         }
+        String user = fx.userPreset();
+        for (TextView c : eqUserChips) {
+            styleChip(c, fx.isEnabled() && user != null && user.equals(c.getTag(R.id.eqPresets)));
+        }
+        int style = fx.style();
+        for (int i = 0; i < eqStyleChips.size(); i++) styleChip(eqStyleChips.get(i), fx.isEnabled() && i == style);
+        for (FxRow r : eqRows) {
+            int v = r.get.get(fx);
+            r.seek.setProgress(v - r.min, r.span);
+            r.value.setText(r.show.show(v));
+        }
+        if (eqNight != null) eqNight.setOn(fx.night());
         for (int b = 0; b < eqBandViews.size(); b++) {
             EqBandView v = eqBandViews.get(b);
             v.setLevel(fx.level(b));

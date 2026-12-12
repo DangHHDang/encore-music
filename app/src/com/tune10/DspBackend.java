@@ -54,6 +54,8 @@ final class DspBackend implements Backend, Runnable {
     /** The gain applied now (NaN before the first buffer) and the limiter's reduction (1 = none). */
     private float gain = Float.NaN, limit = 1f;
     private int srcChannels = 2, outChannels = 2;
+    /** The speed the current AudioTrack was last set to; NaN after a new track, so it is set again. */
+    private float appliedSpeed = Float.NaN;
     private long framesWritten;
     private short[] pcm = new short[0];
 
@@ -360,6 +362,7 @@ final class DspBackend implements Backend, Runnable {
         }
         applyGain(samples);
         fx.process(pcm, samples, outChannels, rate);
+        applySpeed();
         int off = 0;
         while (off < samples) {
             AudioTrack t;
@@ -377,6 +380,24 @@ final class DspBackend implements Backend, Runnable {
             }
             off += w;
             framesWritten += w / outChannels;
+        }
+    }
+
+    /**
+     * Plays the track faster or slower, pitch included, by changing its output sample rate. The playback head
+     * still counts source frames, so position() stays in song time.
+     */
+    private void applySpeed() {
+        float sp = fx.speed();
+        if (sp == appliedSpeed) return;
+        appliedSpeed = sp;
+        synchronized (lock) {
+            if (track == null) return;
+            try {
+                track.setPlaybackRate(Math.max(1, Math.round(rate * sp)));
+            } catch (RuntimeException ignored) {
+                // a runtime without rate changes plays at normal speed
+            }
         }
     }
 
@@ -445,6 +466,7 @@ final class DspBackend implements Backend, Runnable {
             if (startUs >= 0) baseUs = startUs;
             rate = sampleRate;
             track = t;
+            appliedSpeed = Float.NaN;
             framesWritten = 0;
             lastHead = -1;
             if (playing) t.play();
