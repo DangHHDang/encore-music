@@ -2,7 +2,8 @@
 
     python serve.py <host> <port> <EncoreMusic.apk> <transfer folder>
 
-GET /                  page to download the APK, music, lyrics and wallpapers in the browser
+GET /                  page to download the APK (named on it by app and version, read with aapt2), the kept
+                       builds by app newest first, music, lyrics and wallpapers in the browser
 GET /api/list          "size<TAB>path" per line: the music and .lrc files, for the app's bulk download
 GET /music/<path>      one file from the transfer folder
 GET /release/<name>    one of the APKs kept in release/, next to the build folder (such as the user version)
@@ -12,6 +13,8 @@ Before music is listed or sent, NhacCuaTui's branding is removed from the MP3s i
 import html
 import http.server
 import os
+import re
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -28,6 +31,33 @@ TYPES = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.m4b': 'audio/mp4', '.aac':
          '.lrc': 'text/plain; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}
 apk_name = os.path.basename(apk)
 release_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(apk))), 'release')
+
+
+AAPT = r'D:\android\sdk\build-tools\35.0.1\aapt2.exe'
+_badging = {}
+
+
+def app_of(path):
+    """(label, version) of an APK, read with aapt2 ("Encore Dev", "0.6.43"); cached while the file is unchanged."""
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key not in _badging:
+        label, version = 'Encore Music', ''
+        try:
+            out = subprocess.run([AAPT, 'dump', 'badging', path], capture_output=True, timeout=20).stdout
+            text = out.decode('utf-8', 'replace')
+            m = re.search(r"application-label:'([^']*)'", text)
+            v = re.search(r"versionName='([^']*)'", text)
+            label, version = (m.group(1) if m else label), (v.group(1) if v else version)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _badging[key] = (label, version)
+    return _badging[key]
+
+
+def version_key(name):
+    """EncoreMusic-v2-0.6.41.apk -> (0, 6, 41), to sort the kept builds newest first."""
+    return tuple(int(n) for n in re.findall(r'\d+', name.rsplit('-', 1)[-1]))
 
 
 def releases():
@@ -83,25 +113,40 @@ def page():
         % html.escape(media_dir)
     image_html = ('<h3>Hình nền (%d)</h3><p><small>Tải về, mở trong Pictures rồi đặt làm hình nền.</small></p>'
                   '<ul>%s</ul>' % (len(images), items(images))) if images else ''
-    release_html = ''.join('<li><a href="/release/%s">%s</a></li>' % (urllib.parse.quote(f), html.escape(f))
-                           for f in releases())
-    if release_html:
-        release_html = '<h3>Các bản đã đóng gói</h3><ul>%s</ul>' % release_html
+    # The builds kept in release/, by app, newest first: the newest as a button, the rest small below it.
+    release_html = ''
+    for tag, title in (('-v1-', 'Encore Music (bản cho người dùng)'), ('-v2-', 'Encore Dev (bản thử)')):
+        names = sorted((f for f in releases() if tag in f), key=version_key, reverse=True)
+        if not names:
+            continue
+        older = ''.join('<li><a href="/release/%s">%s</a></li>' % (urllib.parse.quote(f), html.escape(f))
+                        for f in names[1:])
+        release_html += ('<h3>%s</h3><p><a class="btn2" href="/release/%s">Tải %s</a></p>%s'
+                         % (title, urllib.parse.quote(names[0]), html.escape(names[0]),
+                            '<p><small>Bản cũ hơn:</small></p><ul class="old">%s</ul>' % older if older else ''))
+    label, version = app_of(apk)
+    build_html = ('<p><a class="btn" href="/%s?v=%s">Tải %s %s</a></p><p><small>Bản vừa build trên laptop.'
+                  '</small></p>' % (apk_name, urllib.parse.quote(version), html.escape(label), html.escape(version)))
     return ('<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width">'
             '<title>Encore Music</title><style>body{background:#0e1014;color:#f2f3f5;font-family:sans-serif;padding:12px}'
             'a{color:#2bd9a0}li{margin:12px 0}small{color:#98a0ac}.btn{display:inline-block;padding:12px 22px;'
-            'background:#2bd9a0;color:#0e1014;border-radius:22px;font-weight:bold;text-decoration:none}</style>'
-            '</head><body><h2>Encore Music</h2><p><a class="btn" href="/%s">Tải Encore Music</a></p>%s'
+            'background:#2bd9a0;color:#0e1014;border-radius:22px;font-weight:bold;text-decoration:none}'
+            '.btn2{display:inline-block;padding:9px 18px;border:1px solid #2bd9a0;border-radius:20px;'
+            'text-decoration:none}.old li{margin:6px 0;font-size:13px}</style>'
+            '</head><body><h2>Encore Music</h2>%s%s'
             '<h3>Nhạc từ laptop (%d)</h3><p><small>Nhanh hơn: trong Encore Music, mở Trang chủ, bấm '
             '“Nhận nhạc từ laptop” để tải tất cả một lần.</small></p><ul>%s</ul>%s</body></html>'
-            % (apk_name, release_html, len(music), music_html, image_html)).encode('utf-8')
+            % (build_html, release_html, len(music), music_html, image_html)).encode('utf-8')
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.unquote(self.path.split('?')[0])
         if path == '/' + apk_name:
-            self.send_bytes(open(apk, 'rb').read(), 'application/vnd.android.package-archive', apk_name)
+            # Named by app and version ("EncoreDev-0.6.43.apk"), so the phone keeps no stale copy of the same name.
+            label, version = app_of(apk)
+            name = label.replace(' ', '') + ('-' + version if version else '') + '.apk'
+            self.send_bytes(open(apk, 'rb').read(), 'application/vnd.android.package-archive', name)
         elif path.startswith('/release/') and path[len('/release/'):] in releases():
             name = path[len('/release/'):]
             self.send_file(releases()[name], 'application/vnd.android.package-archive', name)
@@ -128,6 +173,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
         if download_name:
             self.send_header('Content-Disposition', 'attachment; filename="%s"' % download_name)
         self.end_headers()
@@ -138,6 +184,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(os.path.getsize(full)))
+        self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Disposition', "attachment; filename*=UTF-8''%s" % urllib.parse.quote(name))
         self.end_headers()
         with open(full, 'rb') as f:

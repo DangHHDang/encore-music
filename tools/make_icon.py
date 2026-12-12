@@ -13,7 +13,7 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 S = 768  # working size; the largest icon is 192
 SIZES = {'drawable-xhdpi': 96, 'drawable-xxhdpi': 144, 'drawable-xxxhdpi': 192}
@@ -527,7 +527,24 @@ def concept_b_ring_dev():
     glow(img, fill_with(layer(bars), (PALE_GOLD, COPPER)), blur=18, alpha=140)
     shadow(img, layer(lambda d: e_shape(d, cx - 100, cy - 150, 300, 74, (200, 160, 200), CREAM)),
            blur=14, offset=8, alpha=120)
+    dev_badge(img)
     return rounded(img)
+
+
+def dev_badge(img):
+    """A gold-on-dark DEV pill at the icon's foot, the same mark as Lịch Việt Dev, so a dev build is plain to see."""
+    d = ImageDraw.Draw(img)
+    w, h = S * 0.50, S * 0.20
+    box = ((S - w) / 2, S * 0.755, (S + w) / 2, S * 0.755 + h)
+    d.rounded_rectangle(box, radius=h / 2, fill=(22, 26, 34, 245), outline=(255, 210, 77, 255), width=int(S * 0.012))
+    font = ImageFont.load_default()
+    for name in ('segoeuib.ttf', 'arialbd.ttf'):
+        try:
+            font = ImageFont.truetype(name, int(S * 0.135))
+            break
+        except OSError:
+            pass
+    d.text((S / 2, box[1] + h / 2), 'DEV', font=font, fill=(255, 210, 77, 255), anchor='mm')
 
 
 def concept_b_circuit():
