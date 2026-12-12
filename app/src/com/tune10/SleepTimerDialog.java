@@ -72,7 +72,7 @@ final class SleepTimerDialog {
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tl.leftMargin = Ui.dp(12);
         header.addView(titles, tl);
-        titles.addView(text("Hẹn giờ tắt nhạc", 17, Ui.text, true));
+        titles.addView(text(L.t("Hẹn giờ tắt nhạc", "Sleep timer"), 17, Ui.text, true));
         status = text("", 13, Ui.text2, false);
         titles.addView(status);
         card.addView(header);
@@ -84,7 +84,7 @@ final class SleepTimerDialog {
         countdown = text("", 38, Ui.accent, true);
         countdown.setGravity(Gravity.CENTER);
         active.addView(countdown);
-        countdownNote = text("Nhạc nhỏ dần rồi dừng", 12, Ui.text3, false);
+        countdownNote = text(L.t("Nhạc nhỏ dần rồi dừng", "Music fades out, then stops"), 12, Ui.text3, false);
         countdownNote.setGravity(Gravity.CENTER);
         active.addView(countdownNote);
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -115,14 +115,14 @@ final class SleepTimerDialog {
         LinearLayout.LayoutParams acl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(42));
         acl.topMargin = Ui.dp(12);
         card.addView(actions, acl);
-        TextView more = button("+15 phút", Ui.text, Ui.surface2);
+        TextView more = button(L.t("+15 phút", "+15 min"), Ui.text, Ui.surface2);
         more.setOnClickListener(v -> {
             long left = svc.sleepRemaining();
             int minutes = (int) ((left + 59_999) / 60_000) + 15;
-            set(minutes, "Tắt nhạc sau " + minutes + " phút");
+            set(minutes, L.t("Tắt nhạc sau ", "Stop music in") + minutes + L.t(" phút", " min"));
         });
-        TextView off = button("Tắt hẹn giờ", CardUi.DANGER, Ui.withAlpha(CardUi.DANGER, 0x22));
-        off.setOnClickListener(v -> set(0, "Đã tắt hẹn giờ"));
+        TextView off = button(L.t("Tắt hẹn giờ", "Timer off"), CardUi.DANGER, Ui.withAlpha(CardUi.DANGER, 0x22));
+        off.setOnClickListener(v -> set(0, L.t("Đã tắt hẹn giờ", "Sleep timer off")));
         actions.addView(more, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         op.leftMargin = Ui.dp(8);
@@ -133,9 +133,9 @@ final class SleepTimerDialog {
     private View presetTile(final int minutes) {
         LinearLayout tile = tileBox();
         tile.addView(text(String.valueOf(minutes), 21, Ui.text, true), centred());
-        tile.addView(text("phút", 11, Ui.text2, false), centred());
-        tile.setContentDescription(minutes + " phút");
-        tile.setOnClickListener(v -> set(minutes, "Tắt nhạc sau " + minutes + " phút"));
+        tile.addView(text(L.t("phút", "min"), 11, Ui.text2, false), centred());
+        tile.setContentDescription(minutes + L.t(" phút", " min"));
+        tile.setOnClickListener(v -> set(minutes, L.t("Tắt nhạc sau ", "Stop music in") + minutes + L.t(" phút", " min")));
         return tile;
     }
 
@@ -143,10 +143,10 @@ final class SleepTimerDialog {
         LinearLayout tile = tileBox();
         IconView note = CardUi.glyph(c, Glyphs.NOTE, 0.62f, 0);
         tile.addView(note, new LinearLayout.LayoutParams(Ui.dp(26), Ui.dp(26)));
-        endTile = text("Hết bài", 11, Ui.text2, false);
+        endTile = text(L.t("Hết bài", "Song end"), 11, Ui.text2, false);
         tile.addView(endTile, centred());
-        tile.setContentDescription("Dừng khi hết bài đang phát");
-        tile.setOnClickListener(v -> set(END_OF_TRACK, "Dừng khi hết bài đang phát"));
+        tile.setContentDescription(L.t("Dừng khi hết bài đang phát", "Stop after the current song"));
+        tile.setOnClickListener(v -> set(END_OF_TRACK, L.t("Dừng khi hết bài đang phát", "Stop after the current song")));
         endTileBox = tile;
         return tile;
     }
@@ -213,15 +213,15 @@ final class SleepTimerDialog {
             View actions = ((View) activeBlock.getParent()).findViewWithTag("actions");
             if (actions != null) actions.setVisibility(running ? View.VISIBLE : View.GONE);
             if (mode == AFTER_TRACK) {
-                status.setText("Dừng khi hết bài đang phát");
-                countdown.setText("Hết bài này");
+                status.setText(L.t("Dừng khi hết bài đang phát", "Stop after the current song"));
+                countdown.setText(L.t("Hết bài này", "After this song"));
                 countdown.setTextSize(26);
-                countdownNote.setText("Nhạc dừng khi bài đang phát kết thúc");
+                countdownNote.setText(L.t("Nhạc dừng khi bài đang phát kết thúc", "Music stops when this song ends"));
             } else if (mode == TIMED) {
                 countdown.setTextSize(38);
-                countdownNote.setText("Nhạc nhỏ dần rồi dừng");
+                countdownNote.setText(L.t("Nhạc nhỏ dần rồi dừng", "Music fades out, then stops"));
             } else {
-                status.setText("Đang tắt · chọn thời gian");
+                status.setText(L.t("Đang tắt · chọn thời gian", "Off · pick a time"));
             }
             // The end-of-song tile is lit while that mode is on.
             endTileBox.setBackground(afterTrack ? CardUi.rounded(Ui.accent, Ui.dpf(16), 0)
@@ -230,7 +230,7 @@ final class SleepTimerDialog {
             ((IconView) endTileBox.getChildAt(0)).color(afterTrack ? Ui.onAccent : 0);
         }
         if (mode == TIMED) {
-            setIfChanged(status, "Tắt nhạc sau " + ((left + 59_999) / 60_000) + " phút");
+            setIfChanged(status, L.t("Tắt nhạc sau ", "Stop music in") + ((left + 59_999) / 60_000) + L.t(" phút", " min"));
             setIfChanged(countdown, Ui.time(left));
         }
     }
