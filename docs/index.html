@@ -4,70 +4,64 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Encore Music cho BlackBerry 10</title>
-<!-- Plain CSS only: this page has to work in the old BlackBerry 10 browser. -->
+<meta name="description" content="Trình phát nhạc cho BlackBerry 10: bộ chỉnh âm 10 dải, hiệu ứng, lời bài hát, playlist. Miễn phí, không quảng cáo.">
+<!-- The look is shared by every app page (app-page.css); this page only sets its accent, mint green. -->
+<link rel="stylesheet" href="https://danghhdang.github.io/app-page.css">
 <style>
-body { background: #0e1014; color: #f2f3f5; font-family: sans-serif; margin: 0; padding: 20px 16px; line-height: 1.5; }
-.wrap { max-width: 520px; margin: 0 auto; }
-.top { text-align: center; }
-.top img { width: 96px; height: 96px; }
-h1 { font-size: 26px; margin: 10px 0 2px; }
-h2 { font-size: 17px; margin: 28px 0 8px; }
-p { margin: 8px 0; }
-.soft { color: #98a0ac; font-size: 14px; }
-.btn { display: block; margin: 18px 0 8px; padding: 15px; background: #2bd9a0; color: #0e1014; border-radius: 28px;
-       font-weight: bold; font-size: 18px; text-align: center; text-decoration: none; }
-ol, ul { padding-left: 22px; margin: 8px 0; }
-li { margin: 7px 0; }
-.home { margin: 0 0 6px; font-size: 14px; }
-.home a { color: #98a0ac; text-decoration: none; }
+.hero { background: #12151b;
+        background: -webkit-radial-gradient(50% 0%, circle, rgba(43, 217, 160, 0.26), rgba(18, 21, 27, 0) 65%), #12151b;
+        background: radial-gradient(circle at 50% 0%, rgba(43, 217, 160, 0.26), rgba(18, 21, 27, 0) 65%), #12151b; }
+.btn { background: #2bd9a0; color: #0e1014; }
+a, .steps li:before { color: #2bd9a0; }
+.feat li:before { background: #2bd9a0; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <p class="home"><a href="https://danghhdang.github.io/">&lsaquo; Họ Encore</a></p>
-  <div class="top">
-    <img src="icon.png" alt="">
+  <div class="bar">
+    <a class="fam" href="https://danghhdang.github.io/"><span class="dots"><i class="d1"></i><i class="d2"></i><i class="d3"></i></span>Họ Encore</a>
+    <a class="src" href="https://github.com/DangHHDang/encore-music">Mã nguồn</a>
+  </div>
+
+  <div class="hero">
+    <img class="appicon" src="icon.png" alt="">
     <h1>Encore Music</h1>
-    <p class="soft">Trình phát nhạc cho BlackBerry 10</p>
+    <p class="lead">Trình phát nhạc cho BlackBerry 10</p>
+    <div class="pills"><span class="pill">Phiên bản 0.6.42</span><span class="pill">249 KB</span><span class="pill">Miễn phí</span><span class="pill">Không quảng cáo</span></div>
+    <a class="btn" href="EncoreMusic-v1-0.6.42.apk">Tải về</a>
+    <p class="req">BB10 10.3 trở lên &middot; đã thử trên BlackBerry Classic (Q20)</p>
   </div>
 
-  <a class="btn" href="EncoreMusic-v1-0.6.42.apk">Tải về</a>
-  <p class="soft top">Phiên bản 0.6.42 &middot; 249 KB &middot; miễn phí</p>
-
-  <h2>Cùng họ Encore</h2>
-  <!-- Filled from the shared list at danghhdang.github.io/apps.js; the link stays when scripts are off. -->
-  <div id="encore-family" data-current="encore-music">
-    <p><a href="https://danghhdang.github.io/">Xem các app cùng họ Encore</a></p>
-  </div>
-
-  <h2>Yêu cầu</h2>
-  <ul>
-    <li>BlackBerry chạy <b>BB10 10.3</b> trở lên.</li>
-    <li>Đã thử trên BlackBerry Classic (Q20). Các máy khác chưa được thử.</li>
+  <h2>TÍNH NĂNG</h2>
+  <ul class="feat">
+    <li><b>Thanh tua dạng sóng nhạc</b>Nhìn thấy cả bài; tự cân bằng âm lượng giữa các bài.</li>
+    <li><b>Bộ chỉnh âm 10 dải</b>Chỉnh từng dải, lưu kiểu chỉnh của riêng bạn.</li>
+    <li><b>Hiệu ứng</b>Vang, độ rộng âm, tốc độ phát, chế độ đêm, Slowed + Reverb, Nightcore.</li>
+    <li><b>Lời bài hát, playlist, hẹn giờ tắt</b>Đủ những thứ cần cho nghe nhạc hằng ngày.</li>
+    <li><b>Tiếng Việt hoặc tiếng Anh</b>Chọn ngôn ngữ trong Cài đặt.</li>
+    <li><b>Không cần mạng, không quảng cáo</b>Phát nhạc có sẵn trong máy và thẻ nhớ.</li>
   </ul>
 
-  <h2>Cách cài</h2>
-  <ol>
+  <h2>CÁCH CÀI</h2>
+  <ol class="steps">
     <li>Mở trang này bằng trình duyệt trên điện thoại, bấm <b>Tải về</b>.</li>
     <li>Mở file vừa tải trong mục Tải xuống (Downloads) và chọn cài đặt.</li>
     <li>Nếu máy không cho cài, vào Cài đặt &rarr; App Manager &rarr; Installing Apps và cho phép cài ứng dụng từ nguồn khác.</li>
     <li>Khi mở app, cho phép truy cập <b>Shared Files</b> để app thấy nhạc.</li>
   </ol>
 
-  <h2>Thêm nhạc</h2>
-  <p>Chép nhạc vào thư mục Music trong máy hoặc vào thẻ nhớ, rồi mở Encore Music.</p>
+  <h2>THÊM NHẠC</h2>
+  <div class="box">
+    <p>Chép nhạc vào thư mục <b>Music</b> trong máy hoặc vào thẻ nhớ, rồi mở Encore Music.</p>
+  </div>
 
-  <h2>Tính năng</h2>
-  <ul>
-    <li>Thanh tua dạng sóng nhạc, tự cân bằng âm lượng giữa các bài</li>
-    <li>Bộ chỉnh âm 10 dải, lưu kiểu chỉnh của riêng bạn</li>
-    <li>Hiệu ứng: vang, độ rộng âm, tốc độ phát, chế độ đêm, Slowed + Reverb, Nightcore</li>
-    <li>Lời bài hát, playlist, hẹn giờ tắt</li>
-    <li>Giao diện tiếng Việt hoặc tiếng Anh, chọn trong Cài đặt</li>
-    <li>Không cần mạng, không quảng cáo</li>
-  </ul>
+  <h2>CÙNG HỌ ENCORE</h2>
+  <!-- Filled from the shared list at danghhdang.github.io/apps.js; the link stays when scripts are off. -->
+  <div id="encore-family" data-current="encore-music">
+    <p><a href="https://danghhdang.github.io/">Xem các app cùng họ Encore</a></p>
+  </div>
 
-  <p class="soft">Tác giả: DangDHH</p>
+  <p class="foot">Tác giả: DangDHH &middot; <a href="https://github.com/DangHHDang/encore-music">Mã nguồn trên GitHub</a></p>
 </div>
 <script src="https://danghhdang.github.io/apps.js"></script>
 </body>
