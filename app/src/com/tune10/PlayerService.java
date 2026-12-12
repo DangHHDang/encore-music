@@ -162,6 +162,7 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
     @Override
     public void onDestroy() {
         saveState();
+        if (fx != null) fx.flush();
         handler.removeCallbacksAndMessages(null);
         releaseBackend();
         wakeLock.release();
