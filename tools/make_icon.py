@@ -499,6 +499,36 @@ def concept_b_ring():
     return rounded(img)
 
 
+BRONZE_DARK, BRONZE, GOLD, COPPER, PALE_GOLD = (34, 20, 6), (96, 58, 14), (255, 186, 52), (214, 112, 40), \
+    (255, 228, 150)
+CREAM = (255, 249, 236, 255)
+
+
+def concept_b_ring_dev():
+    """The b_ring icon in bronze and gold, for the Encore Dev build, so it stands apart from the blue user build."""
+    img = gradient(BRONZE_DARK, BRONZE, 60)
+    img.alpha_composite(layer(lambda d: (d.ellipse((380, -120, 900, 400), fill=GOLD + (140,)),
+                                         d.ellipse((-200, 480, 360, 960), fill=COPPER + (90,))))
+                        .filter(ImageFilter.GaussianBlur(130)))
+    cx = cy = S / 2
+
+    def bars(d):
+        n = 44
+        for i in range(n):
+            a = 2 * math.pi * i / n - math.pi / 2
+            v = 0.3 + 0.7 * abs(math.sin(i * 0.83) * math.cos(i * 0.29 + 0.6))
+            r0, r1 = 206, 206 + 20 + 70 * v
+            x0, y0 = cx + r0 * math.cos(a), cy + r0 * math.sin(a)
+            x1, y1 = cx + r1 * math.cos(a), cy + r1 * math.sin(a)
+            d.line((x0, y0, x1, y1), fill=WHITE, width=14)
+            for x, y in ((x0, y0), (x1, y1)):
+                d.ellipse((x - 7, y - 7, x + 7, y + 7), fill=WHITE)
+    glow(img, fill_with(layer(bars), (PALE_GOLD, COPPER)), blur=18, alpha=140)
+    shadow(img, layer(lambda d: e_shape(d, cx - 100, cy - 150, 300, 74, (200, 160, 200), CREAM)),
+           blur=14, offset=8, alpha=120)
+    return rounded(img)
+
+
 def concept_b_circuit():
     """Navy grid; an E traced in cyan like a circuit: arms run out into nodes, the middle one into a pulse."""
     img = blue_base()
@@ -597,7 +627,8 @@ def concept_b_meter():
     return rounded(img)
 
 
-CONCEPTS = {'b_em': concept_b_em, 'b_ring': concept_b_ring, 'b_circuit': concept_b_circuit,
+CONCEPTS = {'b_em': concept_b_em, 'b_ring': concept_b_ring, 'b_ring_dev': concept_b_ring_dev,
+            'b_circuit': concept_b_circuit,
             'b_glass': concept_b_glass, 'b_trace': concept_b_trace, 'b_meter': concept_b_meter,
             'em_wave': concept_em_wave, 'em_bars': concept_em_bars, 'em_vinyl': concept_em_vinyl,
             'em_play': concept_em_play,
