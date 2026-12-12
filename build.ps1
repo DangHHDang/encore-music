@@ -12,8 +12,8 @@ $App   = "$Root\app"
 $Out   = "$Root\build"
 $Keystore = "$Root\keystore\tune10-debug.keystore"
 $KsPass = 'tune10debug'
-$VersionCode = 41
-$VersionName = '0.6.32'
+$VersionCode = 48
+$VersionName = '0.6.39'
 
 function Invoke-Tool {
     param([string]$Exe, [string[]]$ToolArgs)
