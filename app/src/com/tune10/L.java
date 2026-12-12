@@ -229,5 +229,7 @@ final class L {
                 "小さい音を大きく、大きい音を小さくして、小音量でも聞き取りやすくします。");
         JA.put("Đặt lại hiệu ứng", "エフェクトをリセット");
         JA.put("Đã đặt lại hiệu ứng. Bộ chỉnh âm giữ nguyên.", "エフェクトをリセットしました。イコライザーはそのままです。");
+        // Launch screen (0.6.36)
+        JA.put("Trình phát nhạc cho BlackBerry 10", "BlackBerry 10 のための音楽プレーヤー");
     }
 }

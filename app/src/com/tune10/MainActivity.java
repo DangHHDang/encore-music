@@ -219,6 +219,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         bound = bindService(new Intent(this, PlayerService.class), connection, BIND_AUTO_CREATE);
         pendingOpenNp = getIntent().getBooleanExtra(EXTRA_NOW_PLAYING, false);
         list.requestFocus();
+        // Only on a real launch: not after a theme or language change, nor when opened from the Hub to the player.
+        if (state == null && !reopenSettings && !pendingOpenNp) showSplash();
         if (reopenSettings) {
             reopenSettings = false;
             openSettings();
@@ -452,6 +454,49 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private int targetAccent() {
         int raw = settings.accent == Settings.ACCENT_FROM_ART ? rawArtAccent : Ui.ACCENTS[settings.accent];
         return Ui.adaptAccent(raw);
+    }
+
+    /** How long the launch screen stays at least, and how long it takes to fade into the app. */
+    private static final long SPLASH_MS = 900, SPLASH_FADE_MS = 350;
+
+    /**
+     * The launch screen. The window background (drawable/splash) already shows the logo while the app starts;
+     * this lays the same picture over the first frame, so the logo does not move, adds the name underneath,
+     * then fades into the app.
+     */
+    private void showSplash() {
+        final android.widget.FrameLayout root = (android.widget.FrameLayout) rootView;
+        final android.widget.FrameLayout splash = new android.widget.FrameLayout(this);
+        splash.setBackground(getResources().getDrawable(R.drawable.splash));
+        splash.setClickable(true);
+
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView name = new TextView(this);
+        name.setText(getString(R.string.app_name));
+        name.setTextSize(24);
+        name.setTextColor(0xFFF2F3F5);
+        name.setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL));
+        words.addView(name);
+        TextView tagline = new TextView(this);
+        tagline.setText(L.t("Trình phát nhạc cho BlackBerry 10", "Music player for BlackBerry 10"));
+        tagline.setTextSize(13);
+        tagline.setTextColor(0xFF98A0AC);
+        tagline.setPadding(0, Ui.dp(4), 0, 0);
+        words.addView(tagline);
+        // Centred on the screen like the logo, then pushed below it (the logo is 120 dp tall).
+        splash.addView(words, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        words.setTranslationY(Ui.dp(112));
+        words.setAlpha(0f);
+        words.animate().alpha(1f).translationY(Ui.dp(104)).setStartDelay(120).setDuration(420)
+                .setInterpolator(new DecelerateInterpolator());
+
+        root.addView(splash, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        ui.postDelayed(() -> splash.animate().alpha(0f).setDuration(SPLASH_FADE_MS)
+                .withEndAction(() -> root.removeView(splash)), SPLASH_MS);
     }
 
     /** Applies theme colours, text size and list density to everything on screen. */

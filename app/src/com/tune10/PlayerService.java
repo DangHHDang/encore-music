@@ -41,6 +41,8 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
     static final String ACTION_TOGGLE = "com.tune10.TOGGLE";
     static final String ACTION_NEXT = "com.tune10.NEXT";
     static final String ACTION_PREV = "com.tune10.PREV";
+    static final String ACTION_PLAY = "com.tune10.PLAY";
+    static final String ACTION_PAUSE = "com.tune10.PAUSE";
     static final int REPEAT_OFF = 0, REPEAT_ALL = 1, REPEAT_ONE = 2;
     private static final int NOTIFICATION_ID = 1;
 
@@ -151,6 +153,8 @@ public final class PlayerService extends Service implements AudioManager.OnAudio
         if (ACTION_TOGGLE.equals(a)) toggle();
         else if (ACTION_NEXT.equals(a)) next();
         else if (ACTION_PREV.equals(a)) prev();
+        else if (ACTION_PLAY.equals(a)) play();
+        else if (ACTION_PAUSE.equals(a)) pause();
         return START_NOT_STICKY;
     }
 

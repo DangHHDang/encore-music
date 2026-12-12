@@ -2,6 +2,7 @@
 
     python make_icon.py preview <out.png>        every concept side by side, on light and dark
     python make_icon.py <concept> <res folder>   writes drawable-{xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png
+    python make_icon.py splash <concept> <res>   writes splash_logo.jpg (xhdpi, xxhdpi), the launch screen logo
 
 Concepts: pulse (radial equalizer round a play button, sunset), phones (headphones and a waveform, neon on
 black), vinyl (a record and tone arm on warm yellow), bars (equalizer bars in a gradient, on white).
@@ -644,6 +645,18 @@ def main():
         print(__doc__)
         return
     what, out = sys.argv[1], sys.argv[2]
+    if what == 'splash':
+        # python make_icon.py splash <concept> <res folder>: the larger logo of the launch screen, 120 dp.
+        # Flattened onto the launch screen's background (@color/bg) and saved as JPEG: the glow makes a PNG heavy.
+        img = CONCEPTS[out]()
+        for folder, px in {'drawable-xhdpi': 240, 'drawable-xxhdpi': 360}.items():
+            flat = Image.new('RGB', (px, px), (0x0E, 0x10, 0x14))
+            small = img.resize((px, px), Image.LANCZOS)
+            flat.paste(small, (0, 0), small)
+            path = os.path.join(sys.argv[3], folder, 'splash_logo.jpg')
+            flat.save(path, quality=90, optimize=True)
+            print('wrote', path)
+        return
     if what == 'preview':
         icons = [CONCEPTS[k]().resize((192, 192), Image.LANCZOS) for k in ORDER]
         cell = 232

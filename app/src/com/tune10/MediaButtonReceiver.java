@@ -15,9 +15,14 @@ public final class MediaButtonReceiver extends BroadcastReceiver {
         switch (e.getKeyCode()) {
             case KeyEvent.KEYCODE_HEADSETHOOK:
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case KeyEvent.KEYCODE_MEDIA_PLAY:
-            case KeyEvent.KEYCODE_MEDIA_PAUSE:
                 action = PlayerService.ACTION_TOGGLE;
+                break;
+            // Separate play and pause keys (lock screen controls): a pause must never start the music.
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                action = PlayerService.ACTION_PLAY;
+                break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                action = PlayerService.ACTION_PAUSE;
                 break;
             case KeyEvent.KEYCODE_MEDIA_NEXT:
                 action = PlayerService.ACTION_NEXT;

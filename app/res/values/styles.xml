@@ -7,7 +7,7 @@
     <color name="text2">#FF98A0AC</color>
 
     <style name="AppTheme" parent="@android:style/Theme.Holo.NoActionBar">
-        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:windowBackground">@drawable/splash</item>
         <item name="android:colorBackground">@color/bg</item>
         <item name="android:textColorPrimary">@color/text</item>
         <item name="android:textColorSecondary">@color/text2</item>
