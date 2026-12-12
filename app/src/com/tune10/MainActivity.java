@@ -1603,7 +1603,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (!sleep.equals(lastSleepStatus) && tab == TAB_HOME && stack.isEmpty() && !searchMode) refreshRoot();
         if (svc.current() == null) return;
         long pos = svc.position(), dur = svc.duration();
-        miniProgress.setFraction(dur > 0 ? pos / (float) dur : 0f);        if (npOpen) {
+        miniProgress.setFraction(dur > 0 ? pos / (float) dur : 0f);
+        if (npOpen) {
             npSeek.setProgress(pos, dur);
             if (!npSeek.isDragging()) npPos.setText(Ui.time(pos));
             npDur.setText(dur > 0 ? Ui.time(dur) : "--:--");
@@ -1772,7 +1773,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private void setBass(long value) {
         if (eqFx == null) return;
         eqFx.setBass((short) value);
-        refreshEq();
+        refreshEqValues();
     }
 
     private void openEq() {
@@ -1822,7 +1823,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             EqBandView v = new EqBandView(this, b, fx.minLevel, fx.maxLevel, fx.centerHz[b]);
             v.setListener((view, level) -> {
                 eqFx.setBand(view.band(), level);
-                refreshEq();
+                refreshEqValues();
             });
             eqBands.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
             eqBandViews.add(v);
@@ -1994,13 +1995,13 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             @Override
             public void onSeekPreview(long value) {
                 set.set(eqFx, (int) value + r.min);
-                refreshEq();
+                refreshEqValues();
             }
 
             @Override
             public void onSeek(long value) {
                 set.set(eqFx, (int) value + r.min);
-                refreshEq();
+                refreshEqValues();
             }
         });
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, Ui.dp(32), 1f);
@@ -2018,10 +2019,31 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         eqRows.add(r);
     }
 
+    /** The chip selection last drawn by refreshEq: enabled, preset, saved preset and style. */
+    private String eqChipState;
+
+    private static String eqChipState(AudioFx fx) {
+        return fx.isEnabled() + "|" + fx.preset() + "|" + fx.userPreset() + "|" + fx.style();
+    }
+
+    /**
+     * After a band or slider moves, many times a second: the values only. The chips are restyled (a new drawable
+     * each) only when the move changed which one is selected, such as the first drag that turns a preset custom.
+     */
+    private void refreshEqValues() {
+        AudioFx fx = eqFx;
+        if (fx == null) return;
+        if (!eqChipState(fx).equals(eqChipState)) {
+            refreshEq();
+            return;
+        }
+        showEqValues(fx);
+    }
+
     private void refreshEq() {
         AudioFx fx = eqFx;
         if (fx == null) return;
-        eqSwitch.setOn(fx.isEnabled());
+        eqChipState = eqChipState(fx);
         for (int i = 0; i < eqChips.size(); i++) {
             boolean selected = fx.isEnabled() && (i == 0 ? fx.preset() == AudioFx.CUSTOM && fx.userPreset() == null
                     : fx.preset() == i - 1);
@@ -2033,6 +2055,17 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         }
         int style = fx.style();
         for (int i = 0; i < eqStyleChips.size(); i++) styleChip(eqStyleChips.get(i), fx.isEnabled() && i == style);
+        showEqValues(fx);
+        // The equalizer only reaches tracks the app decodes itself; say so when one fell back.
+        boolean fallback = svc != null && svc.current() != null && svc.isPrepared() && !svc.fxActive();
+        eqMessage.setVisibility(fallback ? View.VISIBLE : View.GONE);
+        eqMessage.setText(L.t("Bài đang phát dùng bộ phát của hệ thống (máy không tự giải mã được định dạng này), ", "This song uses the system player (the app cannot decode this format),")
+                + L.t("nên chỉnh âm chưa có tác dụng với bài này.", "so the equalizer does not affect it."));
+    }
+
+    /** Switches, bands and sliders: everything in the panel that is not a chip. */
+    private void showEqValues(AudioFx fx) {
+        eqSwitch.setOn(fx.isEnabled());
         for (FxRow r : eqRows) {
             int v = r.get.get(fx);
             r.seek.setProgress(v - r.min, r.span);
@@ -2046,11 +2079,6 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         }
         eqBass.setProgress(fx.bassStrength(), 1000);
         eqBassValue.setText(fx.bassStrength() / 10 + "%");
-        // The equalizer only reaches tracks the app decodes itself; say so when one fell back.
-        boolean fallback = svc != null && svc.current() != null && svc.isPrepared() && !svc.fxActive();
-        eqMessage.setVisibility(fallback ? View.VISIBLE : View.GONE);
-        eqMessage.setText(L.t("Bài đang phát dùng bộ phát của hệ thống (máy không tự giải mã được định dạng này), ", "This song uses the system player (the app cannot decode this format),")
-                + L.t("nên chỉnh âm chưa có tác dụng với bài này.", "so the equalizer does not affect it."));
     }
 
     // ---- about ----

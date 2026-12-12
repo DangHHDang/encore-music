@@ -2,6 +2,8 @@ package com.tune10;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -91,6 +93,14 @@ final class AudioFx {
     }
 
     private final SharedPreferences prefs;
+    private static final long SAVE_DELAY_MS = 600;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable save = new Runnable() {
+        @Override
+        public void run() {
+            persist();
+        }
+    };
     private boolean enabled;
     private int preset;
     /** The saved preset last applied, while the bands still match it; null otherwise. */
@@ -379,8 +389,23 @@ final class AudioFx {
         prefs.edit().putString("user_presets", a.toString()).apply();
     }
 
+    /**
+     * The audio threads see a change at once (version); the settings file is written once the user stops moving
+     * a slider, instead of on every step of a drag.
+     */
     private void changed() {
         version++;
+        main.removeCallbacks(save);
+        main.postDelayed(save, SAVE_DELAY_MS);
+    }
+
+    /** Writes a change still waiting to be saved, e.g. when the player service stops. */
+    void flush() {
+        main.removeCallbacks(save);
+        persist();
+    }
+
+    private synchronized void persist() {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < bands; i++) {
             if (i > 0) sb.append(',');
@@ -544,7 +569,12 @@ final class AudioFx {
             coeffs = list.toArray(new float[0][]);
             // Lower the level by most of the largest boost so boosted bands don't clip.
             preamp = (float) Math.pow(10, -maxBoostDb * 0.75 / 20);
-            history = new float[Math.max(1, channels)][coeffs.length * 4];
+            // Keep the filter memory while a slider moves: clearing it on every step made clicks. Only a change in
+            // the number of filters or channels needs fresh memory.
+            int ch = Math.max(1, channels);
+            if (history.length != ch || history[0].length != coeffs.length * 4) {
+                history = new float[ch][coeffs.length * 4];
+            }
 
             stereoStage = on && channels == 2 && (wd != 100 || bal != 0);
             sideGain = wd / 100f;
