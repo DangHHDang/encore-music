@@ -2093,10 +2093,27 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 + L.t("Đang phát: Space · N bài sau · P bài trước · S trộn · R lặp · Q hàng chờ · E chỉnh âm · ", "Now Playing: Space · N next · P previous · S shuffle · R repeat · Q queue · E equalizer ·")
                 + L.t("L lời bài hát · T hẹn giờ tắt · trackpad trái/phải tua 10 giây", "L lyrics · T sleep timer · trackpad left/right seeks 10 sec"));
 
+        LinearLayout family = section(L.t("HỌ ENCORE", "ENCORE FAMILY"));
+        TextView more = chip(family, L.t("Ứng dụng khác cùng họ Encore", "More Encore apps"), false);
+        registerSetting("family", more, false);
+        more.setOnClickListener(v -> openFamily());
+
         Ui.applyTheme(settingsBody);
         Ui.applyTextScale(settingsBody);
         View restore = settingsFocusKey == null ? null : settingsViews.get(settingsFocusKey);
         if (restore != null && settingsOpen) restore.requestFocus();
+    }
+
+    /** The Encore family page lists every app, so this copy of the app keeps seeing apps added later. */
+    private static final String FAMILY_URL = "https://danghhdang.github.io/";
+
+    /** Opens the family page in the browser; needs no INTERNET permission, the browser does the loading. */
+    private void openFamily() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(FAMILY_URL)));
+        } catch (RuntimeException e) {
+            toast(L.t("Không mở được trình duyệt", "Could not open the browser"));
+        }
     }
 
     private LinearLayout section(String label) {
