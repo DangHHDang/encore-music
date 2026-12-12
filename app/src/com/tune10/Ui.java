@@ -43,7 +43,8 @@ final class Ui {
         if (light) {
             bg = 0xFFF6F7F9; surface = 0xFFFFFFFF; surfaceFocused = 0xFFE6E9EE; surfacePressed = 0xFFDDE1E7;
             surface2 = 0xFFE9ECF0;
-            text = 0xFF15181D; textSoft = 0xFF3A404A; text2 = 0xFF5F6773; text3 = 0xFF9AA1AB; onAccent = 0xFFFFFFFF;
+            // Every text colour reaches WCAG AA (4.5:1) on the background: text2 6.5:1, text3 4.5:1.
+            text = 0xFF15181D; textSoft = 0xFF3A404A; text2 = 0xFF525A66; text3 = 0xFF6B7280; onAccent = 0xFFFFFFFF;
             track = 0x1F000000; focusFill = 0x12000000; pressFill = 0x1F000000; ring = 0x99000000;
             chipFill = 0x0D000000; chipStroke = 0x26000000; progressTrack = 0xFFE1E4E9;
             scrim = 0xF6F7F9;
@@ -63,14 +64,42 @@ final class Ui {
         scrim = bg & 0xFFFFFF;
     }
 
-    /** Bright accents (taken from album art) are darkened on the light theme so text stays readable. */
+    /** The contrast the light theme asks of an accent: WCAG AA for normal text (4.5:1), with a little margin. */
+    private static final double LIGHT_ACCENT_CONTRAST = 4.6;
+
+    /**
+     * Bright accents (the fixed ones and those taken from album art) are darkened on the light theme until they
+     * reach WCAG AA against the background, so accent text stays readable; white text on an accent fill then
+     * passes as well.
+     */
     static int adaptAccent(int c) {
         if (!light) return c;
         float[] hsv = new float[3];
         Color.colorToHSV(c, hsv);
         hsv[1] = Math.max(hsv[1], 0.55f);
         hsv[2] = Math.min(hsv[2], 0.6f);
-        return Color.HSVToColor(hsv);
+        int out = Color.HSVToColor(hsv);
+        while (contrast(out, bg) < LIGHT_ACCENT_CONTRAST && hsv[2] > 0.2f) {
+            hsv[2] -= 0.02f;
+            out = Color.HSVToColor(hsv);
+        }
+        return out;
+    }
+
+    /** WCAG relative luminance of an opaque colour. */
+    static double luminance(int c) {
+        return 0.2126 * channel((c >> 16) & 0xFF) + 0.7152 * channel((c >> 8) & 0xFF) + 0.0722 * channel(c & 0xFF);
+    }
+
+    private static double channel(int v) {
+        double s = v / 255.0;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    }
+
+    /** WCAG contrast ratio between two opaque colours, from 1 to 21. */
+    static double contrast(int a, int b) {
+        double la = luminance(a), lb = luminance(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
     }
 
     static int rowHeightDp() {
