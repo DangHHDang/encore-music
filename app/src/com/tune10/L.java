@@ -231,5 +231,9 @@ final class L {
         JA.put("Đã đặt lại hiệu ứng. Bộ chỉnh âm giữ nguyên.", "エフェクトをリセットしました。イコライザーはそのままです。");
         // Launch screen (0.6.36)
         JA.put("Trình phát nhạc cho BlackBerry 10", "BlackBerry 10 のための音楽プレーヤー");
+        // Encore family (0.6.41)
+        JA.put("HỌ ENCORE", "ENCORE ファミリー");
+        JA.put("Ứng dụng khác cùng họ Encore", "Encore のほかのアプリ");
+        JA.put("Không mở được trình duyệt", "ブラウザを開けません");
     }
 }
