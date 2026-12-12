@@ -18,6 +18,14 @@ p { margin: 8px 0; }
        font-weight: bold; font-size: 18px; text-align: center; text-decoration: none; }
 ol, ul { padding-left: 22px; margin: 8px 0; }
 li { margin: 7px 0; }
+/* "Cùng họ Encore": a card for each sister app. Floats rather than flexbox, for the BB10 browser. */
+.app { display: block; margin: 10px 0; padding: 12px; background: #171a20; border-radius: 16px; color: #f2f3f5;
+       text-decoration: none; overflow: hidden; }
+.app img { float: left; width: 56px; height: 56px; margin-right: 12px; }
+.app b { font-size: 16px; }
+.app .soft { display: block; margin-top: 2px; }
+.new { display: inline-block; margin-left: 6px; padding: 1px 8px; background: #ffc21a; color: #1a1400;
+       border-radius: 10px; font-size: 11px; font-weight: bold; vertical-align: middle; }
 </style>
 </head>
 <body>
@@ -30,6 +38,13 @@ li { margin: 7px 0; }
 
   <a class="btn" href="EncoreMusic-v1-0.6.39.apk">Tải về</a>
   <p class="soft top">Phiên bản 0.6.39 &middot; 249 KB &middot; miễn phí</p>
+
+  <h2>Cùng họ Encore</h2>
+  <a class="app" href="https://danghhdang.github.io/encore-flash/">
+    <img src="encore-flash.png" alt="">
+    <b>Encore Flash</b><span class="new">Mới</span>
+    <span class="soft">Nháy đèn flash khi có cuộc gọi và tin nhắn, kể cả khi màn hình tắt.</span>
+  </a>
 
   <h2>Yêu cầu</h2>
   <ul>
