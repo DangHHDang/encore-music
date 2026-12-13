@@ -22,10 +22,16 @@ import urllib.request
 ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
 CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'yt_cache')
 INSTALL = 'pip install -U "yt-dlp[default]" mutagen imageio-ffmpeg'
+NOT_READY = 'YouTube chưa sẵn sàng, thử lại sau.'
 
 
 class Error(Exception):
-    """A failure to show on the phone, in Vietnamese."""
+    """A failure to show on the phone, in Vietnamese. The phone sees only "YouTube": it never names the laptop.
+    detail, when given, is what went wrong on the laptop, for its own log (serve.py prints it)."""
+
+    def __init__(self, message, detail=None):
+        super().__init__(message)
+        self.detail = detail
 
 
 _ffmpeg = None
@@ -62,7 +68,7 @@ def yt_dlp(args, timeout):
     err = out.stderr.decode('utf-8', 'replace')
     if out.returncode != 0:
         if 'No module named yt_dlp' in err:
-            raise Error('Laptop chưa cài yt-dlp. Chạy: ' + INSTALL)
+            raise Error(NOT_READY, 'Laptop chưa cài yt-dlp. Chạy: ' + INSTALL)
         lines = [line for line in err.splitlines() if 'ERROR' in line]
         print('yt-dlp:', err.strip()[-2000:], flush=True)
         raise Error('YouTube báo lỗi: ' + (lines[-1] if lines else err.strip()[-300:] or 'không rõ'))
@@ -204,7 +210,7 @@ def retag(path):
     try:
         from mutagen.mp4 import MP4
     except ImportError:
-        raise Error('Laptop chưa cài mutagen. Chạy: ' + INSTALL)
+        raise Error(NOT_READY, 'Laptop chưa cài mutagen. Chạy: ' + INSTALL)
     m = MP4(path)
     tags = m.tags if m.tags is not None else {}
     first = lambda key: (tags.get(key) or [''])[0]
@@ -232,7 +238,7 @@ def fetch(video):
             return path
         ff = ffmpeg()
         if not ff:
-            raise Error('Laptop chưa có ffmpeg. Chạy: ' + INSTALL)
+            raise Error(NOT_READY, 'Laptop chưa có ffmpeg. Chạy: ' + INSTALL)
         os.makedirs(CACHE, exist_ok=True)
         yt_dlp([
             '--no-playlist', '-f', 'bestaudio[ext=m4a]/bestaudio',
@@ -247,6 +253,6 @@ def fetch(video):
             'https://www.youtube.com/watch?v=' + video,
         ], 600)
         if not os.path.isfile(path):
-            raise Error('yt-dlp chạy xong nhưng không thấy file nhạc.')
+            raise Error('Không tải được bài này, thử bài khác.', 'yt-dlp chạy xong nhưng không thấy file nhạc.')
         retag(path)
         return path

@@ -673,7 +673,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (!all.isEmpty()) {
             p.rows.add(action(ACT_SHUFFLE_ALL, Glyphs.SHUFFLE, L.t("Phát ngẫu nhiên", "Shuffle"), Ui.count(all.size(), "bài hát")));
         }
-        p.rows.add(action(ACT_YOUTUBE, Glyphs.SEARCH, L.t("Nghe nhạc YouTube", "Music from YouTube"), L.t("Tìm bài, laptop tải về máy", "Search; the laptop fetches it")));
+        p.rows.add(action(ACT_YOUTUBE, Glyphs.SEARCH, L.t("Nghe nhạc YouTube", "Music from YouTube"), L.t("Tìm và nghe bài hát trên YouTube", "Search and play songs from YouTube")));
         p.rows.add(action(ACT_SYNC, Glyphs.DOWNLOAD, L.t("Nhận nhạc từ laptop", "Receive music from the laptop"), L.t("Qua cáp USB hoặc Wi-Fi nhà", "Over the USB cable or home Wi-Fi")));
         lastSleepStatus = sleepStatus();
         p.rows.add(action(ACT_SLEEP, Glyphs.TIMER, L.t("Hẹn giờ tắt nhạc", "Sleep timer"), lastSleepStatus));
@@ -1359,7 +1359,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     private void youtubeSearch(final String query) {
         if (yt != null) return;
         final CardDialog wait = new CardDialog(this).icon(Glyphs.SEARCH).title(L.t("Tìm trên YouTube", "Search YouTube"))
-                .subtitle("“" + query + "”").message(L.t("Laptop đang tìm…", "The laptop is searching…")).cancelable(false);
+                .subtitle("“" + query + "”").message(L.t("Đang kết nối YouTube…", "Connecting to YouTube…")).cancelable(false);
         final YouTube job = yt = new YouTube();
         wait.button(L.t("Hủy", "Cancel"), () -> job.cancel()).show();
         job.search(syncPrefs().getString("host", null), query, (items, host, error) -> {
@@ -1382,14 +1382,18 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                     .message(error).cancel(L.t("Đóng", "Close")).primary(L.t("Thử lại", "Retry"), retry).show();
             return;
         }
-        new CardDialog(this).dangerIcon(Glyphs.CLOSE).title(L.t("Không tìm thấy laptop", "Laptop not found"))
-                .message(error + L.t("\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x hoặc 192.168.x.x).", "\n\nIf the server is running, enter the address it shows (169.254.x.x or 192.168.x.x)."))
+        // Nothing here names the laptop: to the user this is YouTube. The address can still be typed, under a
+        // neutral name, for when the laptop cannot be found on its own.
+        new CardDialog(this).dangerIcon(Glyphs.CLOSE).title(L.t("Không kết nối được YouTube", "Cannot connect to YouTube"))
+                .message(error)
                 .cancel(L.t("Đóng", "Close"))
-                .primary(L.t("Nhập địa chỉ", "Enter address"), () -> prompt(Glyphs.DOWNLOAD, L.t("Địa chỉ laptop", "Laptop address"),
-                        syncPrefs().getString("host", "169.254."), "169.254.x.x", L.t("Kết nối", "Connect"), host -> {
+                .button(L.t("Cài đặt kết nối", "Connection settings"), () -> prompt(Glyphs.SETTINGS,
+                        L.t("Địa chỉ kết nối", "Connection address"), syncPrefs().getString("host", ""), "192.168.x.x",
+                        L.t("Kết nối", "Connect"), host -> {
                             syncPrefs().edit().putString("host", host).apply();
                             retry.run();
                         }))
+                .primary(L.t("Thử lại", "Retry"), retry)
                 .show();
     }
 
@@ -1429,7 +1433,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             return;
         }
         if (yt != null) return;
-        final String fetching = L.t("Laptop đang lấy bài từ YouTube…", "The laptop is getting the song from YouTube…");
+        final String fetching = L.t("Đang tải từ YouTube…", "Downloading from YouTube…");
         final CardDialog wait = new CardDialog(this).icon(Glyphs.DOWNLOAD).title(it.title).subtitle(fetching)
                 .cancelable(false);
         final CardDialog.Progress bar = wait.progress();
@@ -1439,7 +1443,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             if (pct < 0) {
                 wait.setSubtitle(fetching);
             } else {
-                wait.setSubtitle(L.t("Đang chép sang máy · ", "Copying to the phone · ") + pct + "%");
+                wait.setSubtitle(L.t("Đang tải từ YouTube · ", "Downloading from YouTube · ") + pct + "%");
                 bar.setFraction(pct / 100f);
             }
         }, (file, host, error) -> {

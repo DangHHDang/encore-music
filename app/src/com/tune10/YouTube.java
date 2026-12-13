@@ -139,7 +139,7 @@ final class YouTube {
                 long size = c.getContentLength();
                 File parent = dest.getParentFile();
                 if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                    throw new IOException(L.t("không tạo được thư mục ", "cannot create the folder") + parent.getName());
+                    throw new Shown(L.t("không tạo được thư mục ", "cannot create the folder") + parent.getName());
                 }
                 InputStream in = c.getInputStream();
                 OutputStream out = new FileOutputStream(part);
@@ -163,9 +163,9 @@ final class YouTube {
                     in.close();
                     c.disconnect();
                 }
-                if (size > 0 && part.length() != size) throw new IOException(L.t("file nhận về bị thiếu", "the file arrived incomplete"));
-                if (dest.exists() && !dest.delete()) throw new IOException(L.t("không ghi đè được file cũ", "cannot replace the old file"));
-                if (!part.renameTo(dest)) throw new IOException(L.t("không lưu được file", "cannot save the file"));
+                if (size > 0 && part.length() != size) throw new Shown(L.t("file nhận về bị thiếu", "the file arrived incomplete"));
+                if (dest.exists() && !dest.delete()) throw new Shown(L.t("không ghi đè được file cũ", "cannot replace the old file"));
+                if (!part.renameTo(dest)) throw new Shown(L.t("không lưu được file", "cannot save the file"));
                 post(done, dest, host, null);
             } catch (IOException e) {
                 post(done, null, host, failure(e));
@@ -214,14 +214,27 @@ final class YouTube {
         return cancelled ? null : new LaptopSync().findServer(preferredHost);
     }
 
+    /**
+     * A failure written for the user (the laptop's message, or a file that could not be saved). Any other
+     * IOException is the link itself (a timeout, the cable pulled), whose system text would show the laptop's
+     * address: the user sees a plain "connection lost" instead, since to them this is YouTube, not a laptop.
+     */
+    private static final class Shown extends IOException {
+        Shown(String message) {
+            super(message);
+        }
+    }
+
     private static String notFound() {
-        return L.t("Không tìm thấy laptop. Cắm cáp USB hoặc bắt cùng Wi-Fi với laptop, và chạy máy chủ trên laptop (start-server.ps1).",
-                "Laptop not found. Plug in the USB cable or join the laptop's Wi-Fi, and run the server on the laptop (start-server.ps1).");
+        return L.t("Không kết nối được YouTube. Kiểm tra kết nối rồi thử lại.",
+                "Cannot connect to YouTube. Check the connection and try again.");
     }
 
     private String failure(IOException e) {
         if (cancelled) return L.t("Đã hủy.", "Cancelled.");
-        return e.getMessage() != null ? e.getMessage() : e.toString();
+        if (e instanceof Shown) return e.getMessage();
+        android.util.Log.w("Encore", "YouTube link", e);
+        return L.t("Mất kết nối với YouTube, thử lại.", "Lost the connection to YouTube; try again.");
     }
 
     /** The connection once it answered 200; otherwise the laptop's message (its body) as the exception. */
@@ -241,9 +254,8 @@ final class YouTube {
         } finally {
             c.disconnect();
         }
-        if (code == 404) message = L.t("Máy chủ trên laptop là bản cũ, chưa có YouTube. Chạy lại start-server.ps1 bản mới.",
-                "The laptop server is an old version without YouTube. Restart the new start-server.ps1.");
-        throw new IOException(message.isEmpty() ? "HTTP " + code : message);
+        if (code == 404) message = L.t("Cần cập nhật để dùng YouTube.", "An update is needed to use YouTube.");
+        throw new Shown(message.isEmpty() ? L.t("YouTube báo lỗi ", "YouTube error ") + code : message);
     }
 
     private static String text(HttpURLConnection c) throws IOException {

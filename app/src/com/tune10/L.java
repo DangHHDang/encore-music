@@ -236,24 +236,29 @@ final class L {
         JA.put("HỌ ENCORE", "ENCORE ファミリー");
         JA.put("Ứng dụng khác cùng họ Encore", "Encore のほかのアプリ");
         JA.put("Không mở được trình duyệt", "ブラウザを開けません");
-        // YouTube through the laptop (0.6.45)
+        // YouTube (0.6.45; from 0.6.50 no text names the laptop that does the work)
         JA.put("Nghe nhạc YouTube", "YouTube の音楽");
-        JA.put("Tìm bài, laptop tải về máy", "検索した曲をノートPCが取得");
+        JA.put("Tìm và nghe bài hát trên YouTube", "YouTube の曲を検索して再生");
         JA.put("Tìm trên YouTube", "YouTube で検索");
         JA.put("Tên bài hát, ca sĩ", "曲名・歌手");
         JA.put("Tìm", "検索");
-        JA.put("Laptop đang tìm…", "ノートPCで検索中…");
+        JA.put("Đang kết nối YouTube…", "YouTube に接続中…");
         JA.put("Không lấy được từ YouTube", "YouTube から取得できません");
+        JA.put("Không kết nối được YouTube", "YouTube に接続できません");
+        JA.put("Không kết nối được YouTube. Kiểm tra kết nối rồi thử lại.", "YouTube に接続できません。接続を確認してもう一度お試しください。");
+        JA.put("Mất kết nối với YouTube, thử lại.", "YouTube との接続が切れました。もう一度お試しください。");
+        JA.put("Cài đặt kết nối", "接続設定");
+        JA.put("Địa chỉ kết nối", "接続先アドレス");
         JA.put("Thử lại", "再試行");
         JA.put(" kết quả", " 件");
         JA.put("Tìm bài khác", "別の曲を検索");
         JA.put("Bài đã tải nằm trong thư mục Music/YouTube", "保存した曲は Music/YouTube フォルダにあります");
         JA.put("KHÔNG CÓ KẾT QUẢ", "結果なし");
         JA.put("Đã tải · ", "保存済み · ");
-        JA.put("Laptop đang lấy bài từ YouTube…", "ノートPCが YouTube から曲を取得中…");
-        JA.put("Đang chép sang máy · ", "本体へコピー中 · ");
+        JA.put("Đang tải từ YouTube…", "YouTube からダウンロード中…");
+        JA.put("Đang tải từ YouTube · ", "YouTube からダウンロード中 · ");
         JA.put("file nhận về bị thiếu", "受信したファイルが不完全です");
-        JA.put("Máy chủ trên laptop là bản cũ, chưa có YouTube. Chạy lại start-server.ps1 bản mới.",
-                "ノートPCのサーバーが古く、YouTube に対応していません。新しい start-server.ps1 を起動し直してください。");
+        JA.put("Cần cập nhật để dùng YouTube.", "YouTube を使うには更新が必要です。");
+        JA.put("YouTube báo lỗi ", "YouTube エラー ");
     }
 }

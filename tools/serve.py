@@ -199,7 +199,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     print('YouTube: lấy %s' % vid, flush=True)
                     self.send_file(youtube.fetch(vid), 'audio/mp4', vid + '.m4a')
             except youtube.Error as e:
-                print('YouTube:', e, flush=True)
+                print('YouTube:', e.detail or e, flush=True)
                 self.send_bytes(str(e).encode('utf-8'), 'text/plain; charset=utf-8', status=502)
         else:
             self.send_error(404)
