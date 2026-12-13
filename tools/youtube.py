@@ -240,18 +240,34 @@ def fetch(video):
         if not ff:
             raise Error(NOT_READY, 'Laptop chưa có ffmpeg. Chạy: ' + INSTALL)
         os.makedirs(CACHE, exist_ok=True)
-        yt_dlp([
-            '--no-playlist', '-f', 'bestaudio[ext=m4a]/bestaudio',
-            '-x', '--audio-format', 'm4a', '--ffmpeg-location', ff,
-            # Title and artist as YouTube Music names them when it knows the song, else the video's own.
-            '--parse-metadata', '%(track,title)s:%(meta_title)s',
-            '--parse-metadata', '%(artist,creator,uploader)s:%(meta_artist)s',
-            '--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg',
-            # The 16:9 thumbnail cropped to its centre square, like an album cover.
-            '--ppa', "ThumbnailsConvertor+ffmpeg_o:-c:v mjpeg -vf crop=\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\"",
-            '-o', os.path.join(CACHE, '%(id)s.%(ext)s'),
-            'https://www.youtube.com/watch?v=' + video,
-        ], 600)
+        # HLS audio first (234 high, 233 low: AAC, 128 kbps for 234, the same as the direct 140): its URLs need no
+        # "n" challenge solved, which broke on 2026-12-13 when YouTube changed its player and yt-dlp's solver
+        # failed, so the direct formats answered 403. The direct ones stay as the fallback for when HLS goes.
+        error = None
+        for formats in ('234/233', 'bestaudio[ext=m4a]/bestaudio'):
+            for f in os.listdir(CACHE):
+                if f.startswith(video + '.'):
+                    os.remove(os.path.join(CACHE, f))  # a failed try's leftovers
+            try:
+                yt_dlp([
+                    '--no-playlist', '-f', formats,
+                    '-x', '--audio-format', 'm4a', '--ffmpeg-location', ff,
+                    # Title and artist as YouTube Music names them when it knows the song, else the video's own.
+                    '--parse-metadata', '%(track,title)s:%(meta_title)s',
+                    '--parse-metadata', '%(artist,creator,uploader)s:%(meta_artist)s',
+                    '--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg',
+                    # The 16:9 thumbnail cropped to its centre square, like an album cover.
+                    '--ppa', "ThumbnailsConvertor+ffmpeg_o:-c:v mjpeg -vf crop=\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\"",
+                    '-o', os.path.join(CACHE, '%(id)s.%(ext)s'),
+                    'https://www.youtube.com/watch?v=' + video,
+                ], 600)
+                error = None
+                break
+            except Error as e:
+                print('YouTube: định dạng %s không tải được: %s' % (formats, e.detail or e), flush=True)
+                error = e
+        if error:
+            raise error
         if not os.path.isfile(path):
             raise Error('Không tải được bài này, thử bài khác.', 'yt-dlp chạy xong nhưng không thấy file nhạc.')
         retag(path)
