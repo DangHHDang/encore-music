@@ -173,6 +173,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             self.send_file(served[rel], TYPES.get(os.path.splitext(rel)[1].lower(), 'application/octet-stream'),
                            os.path.basename(rel))
+        elif path == '/api/yt/thumb':
+            vid = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('id', [''])[0]
+            try:
+                with open(youtube.thumb(vid), 'rb') as f:
+                    self.send_bytes(f.read(), 'image/jpeg', quiet=True)
+            except youtube.Error as e:
+                self.send_bytes(str(e).encode('utf-8'), 'text/plain; charset=utf-8', status=502)
         elif path in ('/api/yt/search', '/api/yt/get'):
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             try:
@@ -191,7 +198,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def send_bytes(self, body, ctype, download_name=None, status=200):
+    def log_request(self, code='-', size='-'):
+        if not getattr(self, 'quiet', False):
+            super().log_request(code, size)
+
+    def send_bytes(self, body, ctype, download_name=None, status=200, quiet=False):
+        self.quiet = quiet  # thumbnails come fifteen at a time: they would bury the rest of the log
         self.send_response(status)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -200,7 +212,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Disposition', 'attachment; filename="%s"' % download_name)
         self.end_headers()
         self.wfile.write(body)
-        print('served', self.path, 'to', self.client_address[0], flush=True)
+        if not quiet:
+            print('served', self.path, 'to', self.client_address[0], flush=True)
 
     def send_file(self, full, ctype, name):
         self.send_response(200)

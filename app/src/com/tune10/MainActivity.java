@@ -1343,6 +1343,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
     // ---- YouTube, through the laptop ----
 
     private YouTube yt;
+    /** The laptop that answered the last search, where its results' thumbnails come from. */
+    private String ytHost;
 
     private void youtubeAsk(String initial) {
         prompt(Glyphs.SEARCH, L.t("Tìm trên YouTube", "Search YouTube"), initial, L.t("Tên bài hát, ca sĩ", "Song or singer"),
@@ -1361,7 +1363,10 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         wait.button(L.t("Hủy", "Cancel"), () -> job.cancel()).show();
         job.search(syncPrefs().getString("host", null), query, (items, host, error) -> {
             if (yt == job) yt = null;
-            if (host != null) syncPrefs().edit().putString("host", host).apply();
+            if (host != null) {
+                syncPrefs().edit().putString("host", host).apply();
+                ytHost = host;
+            }
             if (isFinishing() || isDestroyed()) return;
             wait.dismiss();
             if (job.cancelled()) return;
@@ -1561,11 +1566,18 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                     artView.setImageDrawable(PlaceholderDrawable.of(r.title, Glyphs.PLAYLIST,
                             PlaceholderDrawable.SHAPE_ROUNDED, radius));
                     break;
-                case Row.YOUTUBE:
-                    artView.setTag(null);
-                    artView.setImageDrawable(PlaceholderDrawable.of(r.yt.channel, Glyphs.PLAY,
-                            PlaceholderDrawable.SHAPE_ROUNDED, radius));
+                case Row.YOUTUBE: {
+                    Drawable placeholder = PlaceholderDrawable.of(r.yt.channel, Glyphs.PLAY,
+                            PlaceholderDrawable.SHAPE_ROUNDED, radius);
+                    final String host = ytHost, id = r.yt.id;
+                    if (host == null) {
+                        artView.setTag(null);
+                        artView.setImageDrawable(placeholder);
+                    } else {
+                        art.loadFrom(artView, id, () -> YouTube.thumb(host, id), thumb, radius, placeholder);
+                    }
                     break;
+                }
                 default:
                     artView.setTag(null);
                     artView.setImageDrawable(PlaceholderDrawable.action(r.glyph, radius));

@@ -175,6 +175,28 @@ final class YouTube {
         });
     }
 
+    /** A result's thumbnail JPEG from the laptop at host. Blocks: for a worker thread. */
+    static byte[] thumb(String host, String id) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL("http://" + host + ":" + LaptopSync.PORT
+                + "/api/yt/thumb?id=" + id).openConnection();
+        c.setConnectTimeout(5000);
+        c.setReadTimeout(20_000);
+        try {
+            if (c.getResponseCode() != 200) return null; // the laptop could not get it: no picture
+            InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > 2 * 1024 * 1024) return null;
+            }
+            return out.toByteArray();
+        } finally {
+            c.disconnect();
+        }
+    }
+
     private void start(Runnable work) {
         Thread t = new Thread(() -> {
             try {

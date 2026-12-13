@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import unicodedata
+import urllib.request
 
 ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
 CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'yt_cache')
@@ -176,6 +177,24 @@ def search(query, count=15):
         song, artist = tidy(v.get('title') or '', v.get('channel') or v.get('uploader') or '')
         results.append((vid, int(v.get('duration') or 0), song, artist))
     return results
+
+
+def thumb(video):
+    """A result's thumbnail (320x180 JPEG), kept in the cache; the phone crops it square itself."""
+    if not ID.match(video):
+        raise Error('Mã video không hợp lệ.')
+    path = os.path.join(CACHE, 'thumbs', video + '.jpg')
+    if not os.path.isfile(path):
+        try:
+            with urllib.request.urlopen('https://i.ytimg.com/vi/%s/mqdefault.jpg' % video, timeout=15) as r:
+                data = r.read(2 * 1024 * 1024)
+        except OSError as e:
+            raise Error('Không tải được ảnh: %s' % e)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.part', 'wb') as f:
+            f.write(data)
+        os.replace(path + '.part', path)
+    return path
 
 
 def retag(path):

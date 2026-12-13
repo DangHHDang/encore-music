@@ -152,6 +152,55 @@ final class ArtCache {
         });
     }
 
+    /** Where a picture that is not in a music file comes from (read on a worker thread). */
+    interface Source {
+        byte[] read() throws java.io.IOException;
+    }
+
+    private final ExecutorService net = Executors.newFixedThreadPool(2, lowPriority("art-net"));
+
+    /**
+     * A picture from elsewhere, such as a YouTube result's thumbnail through the laptop: cropped to its centre
+     * square and rounded like song art. Its own threads, so a slow laptop never holds up the library's art. A
+     * read that fails (the cable pulled) is tried again when the row is shown next; a picture that cannot be
+     * decoded is not.
+     */
+    void loadFrom(final ImageView iv, String id, final Source source, final int sizePx, final float radiusPx,
+                  Drawable placeholder) {
+        final String key = "\0from|" + id + '|' + sizePx;
+        Bitmap cached = mem.get(key);
+        iv.setTag(key);
+        if (cached != null) {
+            iv.setImageBitmap(cached);
+            return;
+        }
+        iv.setImageDrawable(placeholder);
+        if (noArt.contains(key)) return;
+        net.execute(() -> {
+            if (!key.equals(iv.getTag())) return; // row was recycled while queued
+            Bitmap shaped = null;
+            try {
+                byte[] data = source.read();
+                Bitmap raw = data == null ? null : decodeBytes(data, sizePx);
+                if (raw != null) shaped = shape(cropScale(raw, sizePx), false, radiusPx);
+            } catch (java.io.IOException e) {
+                return;
+            } catch (OutOfMemoryError e) {
+                mem.evictAll();
+                return;
+            }
+            if (shaped == null) {
+                noArt.add(key);
+                return;
+            }
+            mem.put(key, shaped);
+            final Bitmap result = shaped;
+            main.post(() -> {
+                if (key.equals(iv.getTag())) iv.setImageBitmap(result);
+            });
+        });
+    }
+
     /** Large art for the now-playing screen, plus a blurred copy and an accent colour taken from it. */
     void loadNow(final Track t, final int sizePx, final float radiusPx, final NowCallback cb) {
         now.execute(() -> {
