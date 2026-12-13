@@ -1,8 +1,9 @@
 """YouTube for Encore Music, done on the laptop with yt-dlp: the phone's Android 4.3 cannot reach YouTube itself.
 
-search(query)  -> [(id, seconds, title, channel)], the first results of a YouTube search
+search(query)  -> [(id, seconds, song, artist)], the first results of a YouTube search, titles tidied (see tidy)
 fetch(video)   -> path of an .m4a in the cache: the AAC audio YouTube sends, not re-encoded, put by ffmpeg into a
-                  plain MP4 the phone's decoder reads, tagged with title, artist, album "YouTube" and a square cover
+                  plain MP4 the phone's decoder reads, tagged with the tidied song and artist, an album (YouTube
+                  Music's, else the song's own name) and a square cover
 
 Needs, on the laptop:  pip install -U "yt-dlp[default]" mutagen imageio-ffmpeg
 plus a JavaScript runtime for YouTube's player challenges (Node.js 20 or newer, or Deno).
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import unicodedata
 
 ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
 CACHE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'yt_cache')
@@ -71,6 +73,91 @@ def clean(s):
     return re.sub(r'[\t\r\n]+', ' ', s or '').strip()
 
 
+# Words that only say what kind of upload it is ("OFFICIAL MUSIC VIDEO", "[MV]", "(Lyrics)", "Âm nhạc chính thức").
+NOISE = {'official', 'music', 'video', 'mv', 'm', 'v', 'audio', 'lyric', 'lyrics', 'visualizer', '4k', 'hd', 'hq',
+         'full', '1080p', '720p', 'vietsub', 'teaser', 'am', 'nhac', 'ban', 'chinh', 'thuc', 'lyrical'}
+SEPARATORS = re.compile(r'\s+[|｜/]+\s+|\s*[|｜]\s*|\s+[-–—]\s+')
+BRACKETS = re.compile(r'[(\[【]([^)\]】]*)[)\]】]')
+CHANNEL_SUFFIX = re.compile(r'\s*(?:[-–]\s*topic|official(?:\s+channel)?|vevo|channel|tv)\s*$', re.I)
+WORD = re.compile(r'[^\W_]+(?:[-\'][^\W_]+)*')
+
+
+def plain(s):
+    """Lower case without Vietnamese marks: "Âm Nhạc" -> "am nhac"."""
+    s = unicodedata.normalize('NFD', s.replace('đ', 'd').replace('Đ', 'D'))
+    return ''.join(c for c in s if not unicodedata.combining(c)).lower()
+
+
+def fold(s):
+    """Letters and digits only, to compare names: "Sơn Tùng M-TP" -> "sontungmtp"."""
+    return ''.join(c for c in plain(s) if c.isalnum())
+
+
+def words(s):
+    return re.findall(r'[a-z0-9]+', plain(s))
+
+
+def is_noise(s):
+    w = words(s)
+    return not w or all(x in NOISE for x in w)
+
+
+def unshout(s):
+    """ALL CAPS to Title Case, word by word. Kept as they are: a word with a digit (80s) and the short pieces of a
+    hyphenated name (M-TP); "7-MINUTE" becomes "7-Minute"."""
+    letters = [c for c in s if c.isalpha()]
+    if not letters or any(c.islower() for c in letters):
+        return s
+
+    def word(m):
+        w = m.group(0)
+        if '-' in w:
+            return '-'.join(p if len(p) <= 3 or any(c.isdigit() for c in p) else p[0] + p[1:].lower()
+                            for p in w.split('-'))
+        return w if any(c.isdigit() for c in w) else w[0] + w[1:].lower()
+    return WORD.sub(word, s)
+
+
+def artist_of(channel):
+    """The channel's name without "Official", " - Topic", "VEVO" and the like."""
+    name = channel.strip()
+    while True:
+        shorter = CHANNEL_SUFFIX.sub('', name)
+        if shorter == name or not shorter:
+            return name
+        name = shorter
+
+
+def tidy(title, channel):
+    """(song, artist) from a video title such as "SƠN TÙNG M-TP | CHÚNG TA CỦA TƯƠNG LAI | OFFICIAL MUSIC VIDEO"
+    by "Sơn Tùng M-TP Official": ("Chúng Ta Của Tương Lai", "Sơn Tùng M-TP")."""
+    artist = artist_of(clean(channel))
+    s = re.sub(r'(?:^|\s)#\S+', ' ', clean(title))
+    s = BRACKETS.sub(lambda m: ' ' if is_noise(m.group(1)) else m.group(0), s)
+    parts = [p.strip(' -–—|') for p in SEPARATORS.split(s)]
+    parts = [p for p in parts if p and not is_noise(p) and not re.match(r'(?i)(prod\b|produced by)', p)]
+    # A part that is the channel's own name is the artist, not the song; so is a first part the channel's name
+    # starts with ("Đen - Mang Tiền Về Cho Mẹ" by "Đen Vâu").
+    key = fold(artist)
+
+    def is_artist(i, p):
+        k = fold(p)
+        return bool(key) and (k == key or (i == 0 and len(parts) > 1 and len(k) >= 3 and key.startswith(k)
+                                           and plain(artist).startswith(plain(p) + ' ')))
+    song = [p for i, p in enumerate(parts) if not is_artist(i, p)]
+    # "Đen x JustaTee - Đi Về Nhà" by "Đen Vâu": a first part naming the channel's artist with others is the
+    # credit, and becomes the artist.
+    if len(song) == len(parts) > 1:
+        names = re.split(r'(?i)\s+(?:x|&|ft\.?|feat\.?|và|with)\s+|\s*,\s*', parts[0])
+        if len(names) > 1 and is_artist(0, names[0]):
+            artist = parts[0]
+            song = parts[1:]
+    if not song:
+        song = parts
+    result = ' - '.join(unshout(p) for p in song).strip()
+    return (re.sub(r'\s{2,}', ' ', result) or clean(title)), (artist or clean(channel))
+
+
 def search(query, count=15):
     query = clean(query)
     if not query:
@@ -86,9 +173,31 @@ def search(query, count=15):
         vid = v.get('id') or ''
         if not ID.match(vid) or v.get('live_status') in ('is_live', 'is_upcoming'):
             continue
-        channel = v.get('channel') or v.get('uploader') or ''
-        results.append((vid, int(v.get('duration') or 0), clean(v.get('title')), clean(channel)))
+        song, artist = tidy(v.get('title') or '', v.get('channel') or v.get('uploader') or '')
+        results.append((vid, int(v.get('duration') or 0), song, artist))
     return results
+
+
+def retag(path):
+    """Tidies the title and artist yt-dlp wrote (see tidy). The album is YouTube Music's when it named one,
+    else the song itself, as for a single, so songs never pile up in one "YouTube" album (or one named after
+    their folder). Run on every fetch, so songs cached by an older version are put right too."""
+    try:
+        from mutagen.mp4 import MP4
+    except ImportError:
+        raise Error('Laptop chưa cài mutagen. Chạy: ' + INSTALL)
+    m = MP4(path)
+    tags = m.tags if m.tags is not None else {}
+    first = lambda key: (tags.get(key) or [''])[0]
+    song, artist = tidy(first('\xa9nam'), first('\xa9ART'))
+    album = first('\xa9alb')
+    if not album or album == 'YouTube':
+        album = song
+    if (song, artist, album) != (first('\xa9nam'), first('\xa9ART'), first('\xa9alb')):
+        if m.tags is None:
+            m.add_tags()
+        m.tags['\xa9nam'], m.tags['\xa9ART'], m.tags['\xa9alb'] = [song], [artist], [album]
+        m.save()
 
 
 def fetch(video):
@@ -100,6 +209,7 @@ def fetch(video):
         lock = _locks.setdefault(video, threading.Lock())
     with lock:
         if os.path.isfile(path):
+            retag(path)
             return path
         ff = ffmpeg()
         if not ff:
@@ -111,8 +221,6 @@ def fetch(video):
             # Title and artist as YouTube Music names them when it knows the song, else the video's own.
             '--parse-metadata', '%(track,title)s:%(meta_title)s',
             '--parse-metadata', '%(artist,creator,uploader)s:%(meta_artist)s',
-            '--replace-in-metadata', 'meta_artist', r' - Topic$', '',
-            '--parse-metadata', '%(album|YouTube)s:%(meta_album)s',
             '--embed-metadata', '--embed-thumbnail', '--convert-thumbnails', 'jpg',
             # The 16:9 thumbnail cropped to its centre square, like an album cover.
             '--ppa', "ThumbnailsConvertor+ffmpeg_o:-c:v mjpeg -vf crop=\"'if(gt(ih,iw),iw,ih)':'if(gt(iw,ih),ih,iw)'\"",
@@ -121,4 +229,5 @@ def fetch(video):
         ], 600)
         if not os.path.isfile(path):
             raise Error('yt-dlp chạy xong nhưng không thấy file nhạc.')
+        retag(path)
         return path

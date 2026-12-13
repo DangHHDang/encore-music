@@ -1462,7 +1462,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             t = new Track(path);
             t.title = it.title;
             t.artist = it.channel;
-            t.album = "YouTube";
+            t.album = it.title; // as the laptop tags it when YouTube Music names no album
             t.duration = it.seconds * 1000L;
             t.mtime = f.lastModified();
             t.size = f.length();

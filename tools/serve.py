@@ -8,7 +8,7 @@ GET /api/list          "size<TAB>path" per line: the music and .lrc files, for t
 GET /music/<path>      one file from the transfer folder
 GET /release/<name>    one of the APKs kept in release/, next to the build folder (such as the user version);
                        older builds go in release/old/, which is not served
-GET /api/yt/search?q=  "id<TAB>seconds<TAB>title<TAB>channel" per line: a YouTube search (see youtube.py)
+GET /api/yt/search?q=  "id<TAB>seconds<TAB>song<TAB>artist" per line: a YouTube search (see youtube.py)
 GET /api/yt/get?id=    the song's audio as a tagged .m4a, downloaded with yt-dlp first (can take half a minute)
                        Both answer 502 with a Vietnamese message in the body when something fails.
 Only files found by walking the transfer folder are served; request paths are never joined onto disk paths.
