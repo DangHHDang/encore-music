@@ -177,6 +177,29 @@ final class Library {
         });
     }
 
+    /**
+     * Adds one file the app has just saved (a song from YouTube), tags read, without walking the whole storage.
+     * path must be spelt as a scan would find it (under the canonical root). done runs on the main thread once
+     * the song is in the lists, so byPath finds it; after a scan in progress, if there is one, as the worker
+     * runs one job at a time.
+     */
+    void add(final String path, final Runnable done) {
+        worker.post(() -> {
+            File f = new File(path);
+            if (f.isFile()) {
+                Track t = new Track(path);
+                t.mtime = f.lastModified();
+                t.size = f.length();
+                t.fillFromFileName();
+                t = readMeta(t);
+                known.put(path, t);
+                db.write(Collections.singletonList(t));
+                publish(known.values(), false);
+            }
+            main.post(done); // after publish's own post, so the new lists are in place
+        });
+    }
+
     List<Track> tracks() {
         return tracks;
     }

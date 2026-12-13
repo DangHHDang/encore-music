@@ -1424,7 +1424,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         final YouTube.Item it = r.yt;
         File have = YouTube.saved(it.id);
         if (have != null) {
-            playYoutubeFile(have, it);
+            playYoutubeFile(have);
             return;
         }
         if (yt != null) return;
@@ -1453,26 +1453,27 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             }
             r.sub = youtubeSub(it, true);
             adapter.notifyDataSetChanged();
-            playYoutubeFile(file, it);
-            lib.rescan(); // so it shows in Songs, Albums ("YouTube") and Folders, and plays offline later
+            playYoutubeFile(file);
         });
     }
 
-    private void playYoutubeFile(File f, YouTube.Item it) {
-        if (svc == null) return;
-        String path = YouTube.libraryPath(f);
-        Track t = lib.byPath(path);
-        if (t == null) {
-            // Not scanned yet: what the search said, until the library reads the file's own tags.
-            t = new Track(path);
-            t.title = it.title;
-            t.artist = it.channel;
-            t.album = it.title; // as the laptop tags it when YouTube Music names no album
-            t.duration = it.seconds * 1000L;
-            t.mtime = f.lastModified();
-            t.size = f.length();
-            t.updateSearchKey();
+    /**
+     * Plays a saved song through the library: one not in it yet is added alone (Library.add), with its tags and
+     * art, instead of rescanning the whole storage. Played only once it is in, so a scan ending meanwhile cannot
+     * drop it from the queue as a file the library does not know.
+     */
+    private void playYoutubeFile(File f) {
+        final String path = YouTube.libraryPath(f);
+        if (lib.byPath(path) != null) {
+            playLibraryPath(path);
+            return;
         }
+        lib.add(path, () -> playLibraryPath(path));
+    }
+
+    private void playLibraryPath(String path) {
+        Track t = lib.byPath(path);
+        if (svc == null || t == null || isFinishing() || isDestroyed()) return;
         svc.playList(Collections.singletonList(t), 0, false);
         Waveform.get(this).prepare(Collections.singletonList(path));
     }
