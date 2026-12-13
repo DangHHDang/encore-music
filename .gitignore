@@ -5,3 +5,5 @@ keystore/
 to_phone/
 *.args
 __pycache__/
+# Songs the laptop fetched from YouTube for the phone (tools/youtube.py).
+yt_cache/

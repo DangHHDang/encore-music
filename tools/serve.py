@@ -8,6 +8,9 @@ GET /api/list          "size<TAB>path" per line: the music and .lrc files, for t
 GET /music/<path>      one file from the transfer folder
 GET /release/<name>    one of the APKs kept in release/, next to the build folder (such as the user version);
                        older builds go in release/old/, which is not served
+GET /api/yt/search?q=  "id<TAB>seconds<TAB>title<TAB>channel" per line: a YouTube search (see youtube.py)
+GET /api/yt/get?id=    the song's audio as a tagged .m4a, downloaded with yt-dlp first (can take half a minute)
+                       Both answer 502 with a Vietnamese message in the body when something fails.
 Only files found by walking the transfer folder are served; request paths are never joined onto disk paths.
 Before music is listed or sent, NhacCuaTui's branding is removed from the MP3s in place (see nct_clean.py).
 """
@@ -20,9 +23,12 @@ import sys
 import threading
 import urllib.parse
 
+# Vietnamese in the log must not end a request when the output goes to a file or pipe (Windows' code page there).
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 # python -I leaves the script's folder off sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nct_clean  # noqa: E402
+import youtube  # noqa: E402
 
 host, port, apk, media_dir = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 MUSIC = ('.mp3', '.m4a', '.m4b', '.aac', '.flac', '.ogg', '.oga', '.wav', '.lrc')
@@ -167,11 +173,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             self.send_file(served[rel], TYPES.get(os.path.splitext(rel)[1].lower(), 'application/octet-stream'),
                            os.path.basename(rel))
+        elif path in ('/api/yt/search', '/api/yt/get'):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            try:
+                if path == '/api/yt/search':
+                    q = query.get('q', [''])[0]
+                    print('YouTube: tìm “%s”' % q, flush=True)
+                    body = ''.join('%s\t%d\t%s\t%s\n' % r for r in youtube.search(q))
+                    self.send_bytes(body.encode('utf-8'), 'text/plain; charset=utf-8')
+                else:
+                    vid = query.get('id', [''])[0]
+                    print('YouTube: lấy %s' % vid, flush=True)
+                    self.send_file(youtube.fetch(vid), 'audio/mp4', vid + '.m4a')
+            except youtube.Error as e:
+                print('YouTube:', e, flush=True)
+                self.send_bytes(str(e).encode('utf-8'), 'text/plain; charset=utf-8', status=502)
         else:
             self.send_error(404)
 
-    def send_bytes(self, body, ctype, download_name=None):
-        self.send_response(200)
+    def send_bytes(self, body, ctype, download_name=None, status=200):
+        self.send_response(status)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')

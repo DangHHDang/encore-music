@@ -236,5 +236,24 @@ final class L {
         JA.put("HỌ ENCORE", "ENCORE ファミリー");
         JA.put("Ứng dụng khác cùng họ Encore", "Encore のほかのアプリ");
         JA.put("Không mở được trình duyệt", "ブラウザを開けません");
+        // YouTube through the laptop (0.6.45)
+        JA.put("Nghe nhạc YouTube", "YouTube の音楽");
+        JA.put("Tìm bài, laptop tải qua cáp USB", "検索した曲をノートPCがUSB経由で取得");
+        JA.put("Tìm trên YouTube", "YouTube で検索");
+        JA.put("Tên bài hát, ca sĩ", "曲名・歌手");
+        JA.put("Tìm", "検索");
+        JA.put("Laptop đang tìm…", "ノートPCで検索中…");
+        JA.put("Không lấy được từ YouTube", "YouTube から取得できません");
+        JA.put("Thử lại", "再試行");
+        JA.put(" kết quả", " 件");
+        JA.put("Tìm bài khác", "別の曲を検索");
+        JA.put("Bài đã tải nằm trong thư mục Music/YouTube", "保存した曲は Music/YouTube フォルダにあります");
+        JA.put("KHÔNG CÓ KẾT QUẢ", "結果なし");
+        JA.put("Đã tải · ", "保存済み · ");
+        JA.put("Laptop đang lấy bài từ YouTube…", "ノートPCが YouTube から曲を取得中…");
+        JA.put("Đang chép sang máy · ", "本体へコピー中 · ");
+        JA.put("file nhận về bị thiếu", "受信したファイルが不完全です");
+        JA.put("Máy chủ trên laptop là bản cũ, chưa có YouTube. Chạy lại start-server.ps1 bản mới.",
+                "ノートPCのサーバーが古く、YouTube に対応していません。新しい start-server.ps1 を起動し直してください。");
     }
 }

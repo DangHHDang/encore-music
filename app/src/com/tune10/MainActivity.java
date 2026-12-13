@@ -32,6 +32,7 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -47,15 +48,16 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         return new String[] {L.t("Trang chủ", "Home"), L.t("Bài hát", "Songs"), L.t("Album", "Albums"), L.t("Nghệ sĩ", "Artists"), L.t("Thư mục", "Folders")};
     }
     private static final int ACT_SHUFFLE_ALL = 1, ACT_RESCAN = 2, ACT_SYNC = 3, ACT_SLEEP = 4, ACT_NEW_PLAYLIST = 5,
-            ACT_SAVE_QUEUE = 6;
+            ACT_SAVE_QUEUE = 6, ACT_YOUTUBE = 7;
     private static final long SEEK_STEP_MS = 10_000;
     private static final int HOME_SECTION_SIZE = 8;
 
     static final class Row {
-        static final int HEADER = 0, TRACK = 1, GROUP = 2, ACTION = 3, PLAYLIST = 4;
+        static final int HEADER = 0, TRACK = 1, GROUP = 2, ACTION = 3, PLAYLIST = 4, YOUTUBE = 5;
         int type;
         String title, sub, right;
         Track track;
+        YouTube.Item yt;
         Library.Group group;
         List<Track> context;
         /** Position in context (what plays when tapped). */
@@ -73,6 +75,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         List<Track> tracks = Collections.emptyList();
         boolean isQueue;
         long playlistId = -1;
+        /** The search a page of YouTube results is for; null on other pages. */
+        String ytQuery;
         /** Shown instead of the generic empty state when this page has no rows. */
         String emptyText;
         int firstPos, top;
@@ -668,6 +672,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (!all.isEmpty()) {
             p.rows.add(action(ACT_SHUFFLE_ALL, Glyphs.SHUFFLE, L.t("Phát ngẫu nhiên", "Shuffle"), Ui.count(all.size(), "bài hát")));
         }
+        p.rows.add(action(ACT_YOUTUBE, Glyphs.SEARCH, L.t("Nghe nhạc YouTube", "Music from YouTube"), L.t("Tìm bài, laptop tải qua cáp USB", "Search; the laptop fetches it over USB")));
         p.rows.add(action(ACT_SYNC, Glyphs.DOWNLOAD, L.t("Nhận nhạc từ laptop", "Receive music from the laptop"), L.t("Chép nhạc qua cáp USB", "Copy music over the USB cable")));
         lastSleepStatus = sleepStatus();
         p.rows.add(action(ACT_SLEEP, Glyphs.TIMER, L.t("Hẹn giờ tắt nhạc", "Sleep timer"), lastSleepStatus));
@@ -930,6 +935,9 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             case Row.ACTION:
                 onAction(r.action);
                 break;
+            case Row.YOUTUBE:
+                youtubePlay(r);
+                break;
         }
     }
 
@@ -944,6 +952,11 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             case ACT_SYNC:
                 startSync(null);
                 break;
+            case ACT_YOUTUBE: {
+                Page p = currentPage();
+                youtubeAsk(p != null && p.ytQuery != null ? p.ytQuery : "");
+                break;
+            }
             case ACT_SLEEP:
                 showSleepDialog();
                 break;
@@ -1327,6 +1340,138 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         });
     }
 
+    // ---- YouTube, through the laptop ----
+
+    private YouTube yt;
+
+    private void youtubeAsk(String initial) {
+        prompt(Glyphs.SEARCH, L.t("Tìm trên YouTube", "Search YouTube"), initial, L.t("Tên bài hát, ca sĩ", "Song or singer"),
+                L.t("Tìm", "Search"), this::youtubeSearch);
+    }
+
+    private android.content.SharedPreferences syncPrefs() {
+        return getSharedPreferences("sync", MODE_PRIVATE);
+    }
+
+    private void youtubeSearch(final String query) {
+        if (yt != null) return;
+        final CardDialog wait = new CardDialog(this).icon(Glyphs.SEARCH).title(L.t("Tìm trên YouTube", "Search YouTube"))
+                .subtitle("“" + query + "”").message(L.t("Laptop đang tìm…", "The laptop is searching…")).cancelable(false);
+        final YouTube job = yt = new YouTube();
+        wait.button(L.t("Hủy", "Cancel"), () -> job.cancel()).show();
+        job.search(syncPrefs().getString("host", null), query, (items, host, error) -> {
+            if (yt == job) yt = null;
+            if (host != null) syncPrefs().edit().putString("host", host).apply();
+            if (isFinishing() || isDestroyed()) return;
+            wait.dismiss();
+            if (job.cancelled()) return;
+            if (error != null) youtubeFailed(error, host == null, () -> youtubeSearch(query));
+            else showYoutubeResults(query, items);
+        });
+    }
+
+    private void youtubeFailed(String error, boolean notFound, final Runnable retry) {
+        if (!notFound) {
+            new CardDialog(this).dangerIcon(Glyphs.CLOSE).title(L.t("Không lấy được từ YouTube", "Could not get it from YouTube"))
+                    .message(error).cancel(L.t("Đóng", "Close")).primary(L.t("Thử lại", "Retry"), retry).show();
+            return;
+        }
+        new CardDialog(this).dangerIcon(Glyphs.CLOSE).title(L.t("Không tìm thấy laptop", "Laptop not found"))
+                .message(error + L.t("\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x).", "\n\nIf the server is running, enter the address it shows (169.254.x.x)."))
+                .cancel(L.t("Đóng", "Close"))
+                .primary(L.t("Nhập địa chỉ", "Enter address"), () -> prompt(Glyphs.DOWNLOAD, L.t("Địa chỉ laptop", "Laptop address"),
+                        syncPrefs().getString("host", "169.254."), "169.254.x.x", L.t("Kết nối", "Connect"), host -> {
+                            syncPrefs().edit().putString("host", host).apply();
+                            retry.run();
+                        }))
+                .show();
+    }
+
+    private void showYoutubeResults(String query, List<YouTube.Item> items) {
+        Page p = new Page();
+        p.title = "YouTube";
+        p.sub = "“" + query + "” · " + items.size() + L.t(" kết quả", " results");
+        p.ytQuery = query;
+        p.rows.add(action(ACT_YOUTUBE, Glyphs.SEARCH, L.t("Tìm bài khác", "Search again"), L.t("Bài đã tải nằm trong thư mục Music/YouTube", "Saved songs are in Music/YouTube")));
+        if (items.isEmpty()) p.rows.add(header(L.t("KHÔNG CÓ KẾT QUẢ", "NO RESULTS")));
+        java.util.Set<String> saved = YouTube.savedIds();
+        for (YouTube.Item it : items) {
+            Row r = new Row();
+            r.type = Row.YOUTUBE;
+            r.yt = it;
+            r.title = it.title;
+            r.sub = youtubeSub(it, saved.contains(it.id));
+            r.right = it.seconds > 0 ? Ui.time(it.seconds * 1000L) : "";
+            p.rows.add(r);
+        }
+        if (searchMode) closeSearchBar();
+        // A new search replaces the last results instead of piling up pages to go back through.
+        if (!stack.isEmpty() && currentPage().ytQuery != null) stack.remove(stack.size() - 1);
+        pushPage(p);
+    }
+
+    private static String youtubeSub(YouTube.Item it, boolean saved) {
+        return (saved ? L.t("Đã tải · ", "Saved · ") : "") + (it.channel.isEmpty() ? "YouTube" : it.channel);
+    }
+
+    /** Plays a result: at once when it was saved before, else after the laptop fetches it. */
+    private void youtubePlay(final Row r) {
+        final YouTube.Item it = r.yt;
+        File have = YouTube.saved(it.id);
+        if (have != null) {
+            playYoutubeFile(have, it);
+            return;
+        }
+        if (yt != null) return;
+        final String fetching = L.t("Laptop đang lấy bài từ YouTube…", "The laptop is getting the song from YouTube…");
+        final CardDialog wait = new CardDialog(this).icon(Glyphs.DOWNLOAD).title(it.title).subtitle(fetching)
+                .cancelable(false);
+        final CardDialog.Progress bar = wait.progress();
+        final YouTube job = yt = new YouTube();
+        wait.button(L.t("Hủy", "Cancel"), () -> job.cancel()).show();
+        job.fetch(syncPrefs().getString("host", null), it, pct -> {
+            if (pct < 0) {
+                wait.setSubtitle(fetching);
+            } else {
+                wait.setSubtitle(L.t("Đang chép sang máy · ", "Copying to the phone · ") + pct + "%");
+                bar.setFraction(pct / 100f);
+            }
+        }, (file, host, error) -> {
+            if (yt == job) yt = null;
+            if (host != null) syncPrefs().edit().putString("host", host).apply();
+            if (isFinishing() || isDestroyed()) return;
+            wait.dismiss();
+            if (job.cancelled()) return;
+            if (error != null) {
+                youtubeFailed(error, host == null, () -> youtubePlay(r));
+                return;
+            }
+            r.sub = youtubeSub(it, true);
+            adapter.notifyDataSetChanged();
+            playYoutubeFile(file, it);
+            lib.rescan(); // so it shows in Songs, Albums ("YouTube") and Folders, and plays offline later
+        });
+    }
+
+    private void playYoutubeFile(File f, YouTube.Item it) {
+        if (svc == null) return;
+        String path = YouTube.libraryPath(f);
+        Track t = lib.byPath(path);
+        if (t == null) {
+            // Not scanned yet: what the search said, until the library reads the file's own tags.
+            t = new Track(path);
+            t.title = it.title;
+            t.artist = it.channel;
+            t.album = "YouTube";
+            t.duration = it.seconds * 1000L;
+            t.mtime = f.lastModified();
+            t.size = f.length();
+            t.updateSearchKey();
+        }
+        svc.playList(Collections.singletonList(t), 0, false);
+        Waveform.get(this).prepare(Collections.singletonList(path));
+    }
+
     private void openGroup(Library.Group g) {
         if (g == null) return;
         if (searchMode) closeSearchBar();
@@ -1414,6 +1559,11 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                 case Row.PLAYLIST:
                     artView.setTag(null);
                     artView.setImageDrawable(PlaceholderDrawable.of(r.title, Glyphs.PLAYLIST,
+                            PlaceholderDrawable.SHAPE_ROUNDED, radius));
+                    break;
+                case Row.YOUTUBE:
+                    artView.setTag(null);
+                    artView.setImageDrawable(PlaceholderDrawable.of(r.yt.channel, Glyphs.PLAY,
                             PlaceholderDrawable.SHAPE_ROUNDED, radius));
                     break;
                 default:

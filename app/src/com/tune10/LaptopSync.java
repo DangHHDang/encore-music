@@ -155,7 +155,8 @@ final class LaptopSync {
         return upper;
     }
 
-    private String findServer(String preferred) {
+    /** The laptop's address: preferred if it answers, else a neighbour on the USB link; null when none does. */
+    String findServer(String preferred) {
         LinkedHashSet<String> candidates = new LinkedHashSet<>();
         if (preferred != null && !preferred.trim().isEmpty()) candidates.add(preferred.trim());
         try {
