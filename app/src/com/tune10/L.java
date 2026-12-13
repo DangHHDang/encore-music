@@ -181,12 +181,12 @@ final class L {
         JA.put("Quét lại", "再スキャン");
         JA.put("Tăng bass", "低音強調");
         JA.put("Nhận nhạc từ laptop", "ノートPCから音楽を受信");
-        JA.put("Chép nhạc qua cáp USB", "USBケーブルで音楽をコピー");
+        JA.put("Qua cáp USB hoặc Wi-Fi nhà", "USBケーブルまたは自宅Wi-Fiで");
         JA.put("Đang tìm laptop…", "ノートPCを探しています…");
         JA.put("Đã kết nối ", "接続しました: ");
         JA.put("Đang tải ", "ダウンロード中 ");
         JA.put("Không tìm thấy laptop", "ノートPCが見つかりません");
-        JA.put("\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x).", "\n\nサーバーが動いている場合は、表示されたアドレス（169.254.x.x）を入力してください。");
+        JA.put("\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x hoặc 192.168.x.x).", "\n\nサーバーが動いている場合は、表示されたアドレス（169.254.x.x または 192.168.x.x）を入力してください。");
         JA.put("Nhập địa chỉ", "アドレスを入力");
         JA.put("Địa chỉ laptop", "ノートPCのアドレス");
         JA.put("Kết nối", "接続");
@@ -196,9 +196,9 @@ final class L {
         JA.put(" · bỏ qua ", " · スキップ ");
         JA.put(" file đã có", " 件（受信済み）");
         JA.put("Lỗi khi nhận nhạc: ", "受信エラー: ");
-        JA.put("Đang tìm laptop qua cáp USB…", "USBケーブル経由でノートPCを探しています…");
+        JA.put("Đang tìm laptop (cáp USB, Wi-Fi nhà)…", "ノートPCを探しています（USBケーブル・自宅Wi-Fi）…");
         JA.put("Đã hủy.", "キャンセルしました。");
-        JA.put("Không tìm thấy laptop. Kiểm tra cáp USB và máy chủ trên laptop (start-server.ps1).", "ノートPCが見つかりません。USBケーブルとノートPCのサーバー（start-server.ps1）を確認してください。");
+        JA.put("Không tìm thấy laptop. Cắm cáp USB hoặc bắt cùng Wi-Fi với laptop, và chạy máy chủ trên laptop (start-server.ps1).", "ノートPCが見つかりません。USBケーブルを挿すかノートPCと同じWi-Fiにつなぎ、ノートPCのサーバー（start-server.ps1）を起動してください。");
         JA.put("Không đọc được danh sách nhạc từ laptop: ", "ノートPCから曲リストを読めません: ");
         JA.put("Lỗi khi tải ", "ダウンロードエラー: ");
         JA.put("không tạo được thư mục ", "フォルダを作成できません: ");
@@ -238,7 +238,7 @@ final class L {
         JA.put("Không mở được trình duyệt", "ブラウザを開けません");
         // YouTube through the laptop (0.6.45)
         JA.put("Nghe nhạc YouTube", "YouTube の音楽");
-        JA.put("Tìm bài, laptop tải qua cáp USB", "検索した曲をノートPCがUSB経由で取得");
+        JA.put("Tìm bài, laptop tải về máy", "検索した曲をノートPCが取得");
         JA.put("Tìm trên YouTube", "YouTube で検索");
         JA.put("Tên bài hát, ca sĩ", "曲名・歌手");
         JA.put("Tìm", "検索");

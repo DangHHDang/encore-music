@@ -215,8 +215,8 @@ final class YouTube {
     }
 
     private static String notFound() {
-        return L.t("Không tìm thấy laptop. Kiểm tra cáp USB và máy chủ trên laptop (start-server.ps1).",
-                "Laptop not found. Check the USB cable and the server on the laptop (start-server.ps1).");
+        return L.t("Không tìm thấy laptop. Cắm cáp USB hoặc bắt cùng Wi-Fi với laptop, và chạy máy chủ trên laptop (start-server.ps1).",
+                "Laptop not found. Plug in the USB cable or join the laptop's Wi-Fi, and run the server on the laptop (start-server.ps1).");
     }
 
     private String failure(IOException e) {

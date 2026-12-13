@@ -212,6 +212,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         lib = Library.get(this);
         art = ArtCache.get();
         art.init(getApplicationContext().getResources());
+        LaptopSync.init(this);
         bindViews();
         translateLayout();
         applyAppearance();
@@ -672,8 +673,8 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
         if (!all.isEmpty()) {
             p.rows.add(action(ACT_SHUFFLE_ALL, Glyphs.SHUFFLE, L.t("Phát ngẫu nhiên", "Shuffle"), Ui.count(all.size(), "bài hát")));
         }
-        p.rows.add(action(ACT_YOUTUBE, Glyphs.SEARCH, L.t("Nghe nhạc YouTube", "Music from YouTube"), L.t("Tìm bài, laptop tải qua cáp USB", "Search; the laptop fetches it over USB")));
-        p.rows.add(action(ACT_SYNC, Glyphs.DOWNLOAD, L.t("Nhận nhạc từ laptop", "Receive music from the laptop"), L.t("Chép nhạc qua cáp USB", "Copy music over the USB cable")));
+        p.rows.add(action(ACT_YOUTUBE, Glyphs.SEARCH, L.t("Nghe nhạc YouTube", "Music from YouTube"), L.t("Tìm bài, laptop tải về máy", "Search; the laptop fetches it")));
+        p.rows.add(action(ACT_SYNC, Glyphs.DOWNLOAD, L.t("Nhận nhạc từ laptop", "Receive music from the laptop"), L.t("Qua cáp USB hoặc Wi-Fi nhà", "Over the USB cable or home Wi-Fi")));
         lastSleepStatus = sleepStatus();
         p.rows.add(action(ACT_SLEEP, Glyphs.TIMER, L.t("Hẹn giờ tắt nhạc", "Sleep timer"), lastSleepStatus));
 
@@ -1324,7 +1325,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
                     new CardDialog(MainActivity.this)
                             .dangerIcon(Glyphs.CLOSE)
                             .title(L.t("Không tìm thấy laptop", "Laptop not found"))
-                            .message(error + L.t("\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x).", "\n\nIf the server is running, enter the address it shows (169.254.x.x)."))
+                            .message(error + L.t("\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x hoặc 192.168.x.x).", "\n\nIf the server is running, enter the address it shows (169.254.x.x or 192.168.x.x)."))
                             .cancel(L.t("Đóng", "Close"))
                             .primary(L.t("Nhập địa chỉ", "Enter address"), () -> prompt(Glyphs.DOWNLOAD, L.t("Địa chỉ laptop", "Laptop address"),
                                     prefs.getString("host", "169.254."), "169.254.x.x", L.t("Kết nối", "Connect"),
@@ -1382,7 +1383,7 @@ public final class MainActivity extends Activity implements Library.Listener, Pl
             return;
         }
         new CardDialog(this).dangerIcon(Glyphs.CLOSE).title(L.t("Không tìm thấy laptop", "Laptop not found"))
-                .message(error + L.t("\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x).", "\n\nIf the server is running, enter the address it shows (169.254.x.x)."))
+                .message(error + L.t("\n\nNếu máy chủ đang chạy, nhập địa chỉ nó in ra (dạng 169.254.x.x hoặc 192.168.x.x).", "\n\nIf the server is running, enter the address it shows (169.254.x.x or 192.168.x.x)."))
                 .cancel(L.t("Đóng", "Close"))
                 .primary(L.t("Nhập địa chỉ", "Enter address"), () -> prompt(Glyphs.DOWNLOAD, L.t("Địa chỉ laptop", "Laptop address"),
                         syncPrefs().getString("host", "169.254."), "169.254.x.x", L.t("Kết nối", "Connect"), host -> {

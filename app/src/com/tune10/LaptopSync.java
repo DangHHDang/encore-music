@@ -1,5 +1,7 @@
 package com.tune10;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
@@ -23,11 +25,16 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Downloads everything tools/serve.py offers (music and .lrc files) into the phone's music folder.
- * The laptop sits next to the phone on the USB link (169.254.x.y, usually one address away), so it is found
- * by probing the neighbours of the phone's own link-local addresses.
+ * Downloads everything tools/serve.py offers (music and .lrc files) into the phone's music folder, and finds the
+ * laptop for that and for YouTube: on the USB link (169.254.x.y, usually one address away from the phone's) or
+ * on the home Wi-Fi (see findServer).
  */
 final class LaptopSync {
     interface Listener {
@@ -94,14 +101,14 @@ final class LaptopSync {
             File f = new File(path);
             if (f.getParentFile() != null) songDirs.put(stem(f.getName()), f.getParentFile());
         }
-        status(l, L.t("Đang tìm laptop qua cáp USB…", "Looking for the laptop over USB…"));
+        status(l, L.t("Đang tìm laptop (cáp USB, Wi-Fi nhà)…", "Looking for the laptop (USB cable, home Wi-Fi)…"));
         String host = findServer(preferredHost);
         if (cancelled) {
             done(l, 0, 0, L.t("Đã hủy.", "Cancelled."), false);
             return;
         }
         if (host == null) {
-            done(l, 0, 0, L.t("Không tìm thấy laptop. Kiểm tra cáp USB và máy chủ trên laptop (start-server.ps1).", "Laptop not found. Check the USB cable and the server on the laptop (start-server.ps1)."),
+            done(l, 0, 0, L.t("Không tìm thấy laptop. Cắm cáp USB hoặc bắt cùng Wi-Fi với laptop, và chạy máy chủ trên laptop (start-server.ps1).", "Laptop not found. Plug in the USB cable or join the laptop's Wi-Fi, and run the server on the laptop (start-server.ps1)."),
                     true);
             return;
         }
@@ -155,46 +162,141 @@ final class LaptopSync {
         return upper;
     }
 
-    /** The laptop's address: preferred if it answers, else a neighbour on the USB link; null when none does. */
+    /** Where the laptop's Wi-Fi addresses are kept between runs (the "sync" preferences, like the last host). */
+    private static volatile SharedPreferences prefs;
+    private static final String KNOWN = "laptop_ips";
+
+    static void init(Context c) {
+        prefs = c.getApplicationContext().getSharedPreferences("sync", Context.MODE_PRIVATE);
+    }
+
+    /**
+     * The laptop's address, or null when none answers. First, all at once: preferred (the last one found), the
+     * laptop's own Wi-Fi addresses as it reported them before (/api/info), and the neighbours of the phone's
+     * USB link address. Then, if none answered, every address of the home network (a /24 around the phone's
+     * Wi-Fi address or the laptop's last one), since the router may have given the laptop a new address.
+     */
     String findServer(String preferred) {
-        LinkedHashSet<String> candidates = new LinkedHashSet<>();
-        if (preferred != null && !preferred.trim().isEmpty()) candidates.add(preferred.trim());
+        LinkedHashSet<String> first = new LinkedHashSet<>();
+        LinkedHashSet<String> nets = new LinkedHashSet<>(); // "192.168.55."
+        if (preferred != null && !preferred.trim().isEmpty()) first.add(preferred.trim());
+        SharedPreferences p = prefs;
+        for (String a : (p == null ? "" : p.getString(KNOWN, "")).split(",")) {
+            if (homeAddress(a)) {
+                first.add(a);
+                nets.add(a.substring(0, a.lastIndexOf('.') + 1));
+            }
+        }
         try {
             Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
             while (ifaces != null && ifaces.hasMoreElements()) {
                 Enumeration<InetAddress> addrs = ifaces.nextElement().getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress a = addrs.nextElement();
-                    if (!(a instanceof Inet4Address)) continue;
+                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress()) continue;
                     byte[] b = a.getAddress();
-                    if ((b[0] & 0xFF) != 169 || (b[1] & 0xFF) != 254) continue;
-                    int last = b[3] & 0xFF;
-                    for (int d : new int[] {1, -1, 2, -2}) {
-                        int n = last + d;
-                        if (n > 0 && n < 255) candidates.add("169.254." + (b[2] & 0xFF) + "." + n);
+                    String net = (b[0] & 0xFF) + "." + (b[1] & 0xFF) + "." + (b[2] & 0xFF) + ".";
+                    if ((b[0] & 0xFF) == 169 && (b[1] & 0xFF) == 254) {
+                        int last = b[3] & 0xFF;
+                        for (int d : new int[] {1, -1, 2, -2}) {
+                            int n = last + d;
+                            if (n > 0 && n < 255) first.add(net + n);
+                        }
+                    } else if (a.isSiteLocalAddress()) {
+                        nets.add(net);
                     }
                 }
             }
         } catch (IOException | RuntimeException ignored) {
-            // No interface list: only the preferred host is tried.
+            // No interface list: the addresses known from before are still tried.
         }
-        for (String c : candidates) {
-            if (cancelled) return null;
-            if (answers(c)) return c;
+        String found = probe(new ArrayList<>(first), 1500, 8);
+        if (found == null && !cancelled) {
+            ArrayList<String> sweep = new ArrayList<>();
+            for (String net : nets) {
+                for (int n = 1; n < 255; n++) if (!first.contains(net + n)) sweep.add(net + n);
+            }
+            found = probe(sweep, 700, 48);
         }
-        return null;
+        if (found != null && !cancelled) rememberAddresses(found);
+        return cancelled ? null : found;
     }
 
-    private static boolean answers(String host) {
+    /** A private (home network) IPv4 address; not the USB link's 169.254 one, which changes each time. */
+    private static boolean homeAddress(String a) {
+        return a.matches("(10|192\\.168|172\\.(1[6-9]|2\\d|3[01]))(\\.\\d{1,3})+") && a.split("\\.").length == 4;
+    }
+
+    /** The first of hosts to answer, tried threads at a time; null when none does. */
+    private String probe(List<String> hosts, final int timeoutMs, int threads) {
+        if (hosts.isEmpty()) return null;
+        final AtomicReference<String> found = new AtomicReference<>();
+        final CountDownLatch left = new CountDownLatch(hosts.size());
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(threads, hosts.size()));
+        for (final String h : hosts) {
+            pool.execute(() -> {
+                try {
+                    if (found.get() == null && !cancelled && answers(h, timeoutMs)) found.compareAndSet(null, h);
+                } finally {
+                    left.countDown();
+                }
+            });
+        }
+        pool.shutdown();
+        try {
+            while (found.get() == null && !cancelled && !left.await(100, TimeUnit.MILLISECONDS)) {
+                // Until one answers or all have failed.
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        pool.shutdownNow();
+        return found.get();
+    }
+
+    /** Whether Encore's server answers at host: /api/info says "encore-music" (an older server: /api/list works). */
+    private static boolean answers(String host, int timeoutMs) {
         HttpURLConnection c = null;
         try {
-            c = open(host, "/api/list", 1500);
+            c = open(host, "/api/info", timeoutMs);
+            int code = c.getResponseCode();
+            if (code == 200) {
+                BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+                return "encore-music".equals(r.readLine());
+            }
+            if (code != 404) return false;
+            c.disconnect();
+            c = open(host, "/api/list", timeoutMs);
             return c.getResponseCode() == 200;
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             return false;
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    /** Keeps the laptop's home network addresses, as it reports them, to look there first next time. */
+    private static void rememberAddresses(String host) {
+        SharedPreferences p = prefs;
+        if (p == null) return;
+        LinkedHashSet<String> keep = new LinkedHashSet<>();
+        if (homeAddress(host)) keep.add(host);
+        HttpURLConnection c = null;
+        try {
+            c = open(host, "/api/info", 3000);
+            if (c.getResponseCode() == 200) {
+                BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+                String line;
+                while ((line = r.readLine()) != null && keep.size() < 6) {
+                    if (homeAddress(line.trim())) keep.add(line.trim());
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // An older server: only the address it was found at is kept.
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        if (!keep.isEmpty()) p.edit().putString(KNOWN, android.text.TextUtils.join(",", keep)).apply();
     }
 
     private static List<String[]> list(String host) throws IOException {

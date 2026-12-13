@@ -1,9 +1,11 @@
-"""Serves EncoreMusic.apk and a transfer folder to the BlackBerry over the USB link.
+"""Serves EncoreMusic.apk and a transfer folder to the BlackBerry, over the USB link or the home Wi-Fi.
 
-    python serve.py <host> <port> <EncoreMusic.apk> <transfer folder>
+    python serve.py <host> <port> <EncoreMusic.apk> <transfer folder>      (host 0.0.0.0: every network)
 
 GET /                  page to download the APK (named on it by app and version, read with aapt2), the kept
                        newest kept build of each other app, music, lyrics and wallpapers in the browser
+GET /api/info          "encore-music", then the laptop's IPv4 addresses, one per line: the phone keeps them to find
+                       the laptop again on the Wi-Fi, whose address the router may change
 GET /api/list          "size<TAB>path" per line: the music and .lrc files, for the app's bulk download
 GET /music/<path>      one file from the transfer folder
 GET /release/<name>    one of the APKs kept in release/, next to the build folder (such as the user version);
@@ -18,6 +20,7 @@ import html
 import http.server
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -160,6 +163,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path in ('/', '/index.html'):
             clean_music()
             self.send_bytes(page(), 'text/html; charset=utf-8')
+        elif path == '/api/info':
+            self.send_bytes(('encore-music\n' + ''.join(a + '\n' for a in addresses())).encode('utf-8'),
+                            'text/plain; charset=utf-8', quiet=True)
         elif path == '/api/list':
             clean_music()
             body =''.join('%d\t%s\n' % (os.path.getsize(full), rel) for rel, full in files(MUSIC).items())
@@ -229,6 +235,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
         print('served file', name, 'to', self.client_address[0], flush=True)
+
+
+def addresses():
+    """This laptop's IPv4 addresses on its networks (the USB link's 169.254 one left out: it changes each time)."""
+    try:
+        found = {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+    except OSError:
+        return []
+    return sorted(a for a in found if not a.startswith(('127.', '169.254.')))
 
 
 print('listening on http://%s:%d/' % (host, port), flush=True)
